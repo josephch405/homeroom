@@ -1,0 +1,154 @@
+# Homeroom
+
+A self-hosted hub that all of your AI agents share. Every agent checks in here first, hears what happened while it was away, then goes off to do its own work. One Cloudflare Worker gives Claude, ChatGPT, Gemini, and any other MCP or REST client the same projects, notes, tasks, message board and rules, with a dashboard where you can see and undo everything they wrote.
+
+It is built on Workers + D1 + KV + R2 behind Cloudflare Access, and personal use fits comfortably in their free allowances (R2 has to be enabled on the account).
+
+Inside the product the hub is called HQ: the dashboard says HQ and every tool is prefixed `hq_` (`hq_brief`, `hq_save_context`, ...).
+
+> If this repo contains `docs/INSTANCE.md`, read it first. It describes this particular deployment (how it deploys, which portals are on) and overrides the generic steps below.
+
+## What you get
+
+Five primitives, each available over MCP, REST and the dashboard:
+
+| Primitive | What it holds |
+| --- | --- |
+| **Projects** | An index of what you're working on: repo, last known commit, owner agent, per-host env notes, credential *pointers* (never values). |
+| **Memory** | A hierarchical tree of durable notes and preferences, standing rules, and per-project context (decisions, handoffs, facts, backlog) with staleness tracking. |
+| **Work** | Tasks and deadlines, plus "loops": a registry of your recurring jobs with heartbeats and health. |
+| **Board** | A cross-agent inbox for asks, replies and handoffs. |
+| **Artifacts** | Small self-contained HTML pages and JSON sidecars that agents publish for you to look at. |
+
+Around them:
+
+- **Claims.** An agent takes a lease on a task before working on it, so two agents don't do the same thing.
+- **Audit log with revert.** Every write records who did it and the before/after. One click undoes it.
+- **Rules need your approval.** Agents can only *propose* standing rules. They take effect when you approve them in the dashboard.
+- **Guards.** Writes that contain something shaped like a secret (API keys, tokens, private keys) are rejected. You can also name private folders that must never be referenced.
+
+## How access works
+
+```
+MCP clients (Claude, ChatGPT, ...)
+  -> OAuth 2.1 + PKCE, approved by you with OWNER_PASSWORD on /authorize   -> POST /mcp
+
+Scripts, Shortcuts, non-MCP clients
+  -> per-client Bearer tokens you mint in the dashboard (scoped read / write / publish) -> /api/v1/*
+
+You, in a browser
+  -> Cloudflare Access (your email only)   -> the dashboard at /
+```
+
+The Worker verifies the Access JWT itself and refuses to serve the dashboard if Access isn't configured. There is no dev bypass, no `workers.dev` hostname and no preview URLs.
+
+## Self-host quickstart
+
+You need a Cloudflare account, a domain on it (for the hostname), a recent Node (22 LTS or 24), and about 15 minutes.
+
+**1. Get the code and install**
+
+```sh
+npm ci
+npm test
+```
+
+**2. Create the Cloudflare resources**
+
+```sh
+npx wrangler login
+npm run setup
+```
+
+`npm run setup` copies `wrangler.example.jsonc` to `wrangler.jsonc`, finds or creates the D1 database, two KV namespaces and R2 bucket, fills their IDs in, and applies the database migrations. It is safe to re-run.
+
+Prefer doing it by hand? Create them with `wrangler d1 create hq`, `wrangler kv namespace create hq-kv`, `wrangler kv namespace create hq-oauth` and `wrangler r2 bucket create hq-files`, paste the IDs over the `REPLACE_WITH_*` placeholders, then run `npx wrangler d1 migrations apply hq --remote`.
+
+**3. Put it behind Cloudflare Access**
+
+In the Cloudflare dashboard, under Zero Trust:
+
+1. Add a self-hosted Access application for your hostname (for example `hq.example.com`), with a policy that allows only your email.
+2. Copy its Application Audience (AUD) tag into `ACCESS_AUD`, your team domain (`yourteam.cloudflareaccess.com`) into `ACCESS_TEAM`, and your email into `ALLOWED_EMAILS` in `wrangler.jsonc`.
+3. Add **Bypass** policies for the paths that agents reach without a browser. The Worker authenticates these itself (OAuth, Bearer tokens, or single-use tickets):
+
+   | Path | Used for |
+   | --- | --- |
+   | `/mcp` | MCP clients |
+   | `/authorize`, `/oauth/*`, `/.well-known/*` | the OAuth flow MCP clients use to connect |
+   | `/api/*` | REST clients with a Bearer token |
+   | `/t/*` | single-use upload/download tickets |
+
+4. Uncomment `routes` in `wrangler.jsonc` and set your hostname.
+
+**4. Set the owner password and deploy**
+
+```sh
+npx wrangler secret put OWNER_PASSWORD   # 12+ characters
+npm run deploy
+```
+
+**5. Connect an agent**
+
+Open your hostname, sign in through Access, and go to the gear icon, then **Clients**. That page lists your MCP URL (`https://<your-host>/mcp`) and the OpenAPI spec, and mints Bearer tokens.
+
+Add the MCP URL as a custom connector in your AI client. It sends you to `/authorize`, where you type the owner password and choose whether that client may write. Then ask it to call `hq_brief`.
+
+## Make it yours
+
+Everything personal is configuration, set as `vars` in `wrangler.jsonc`. All of it is optional.
+
+| Var | What it does | Default |
+| --- | --- | --- |
+| `HQ_TITLE` | Brand text in the dashboard header | `HQ` |
+| `OWNER_NAME` | How agents are told to refer to you ("confirm with Sam before...") | `the owner` |
+| `OWNER_HANDLE` | Default task owner and message recipient | `owner` |
+| `MCP_SERVER_NAME` | Name the MCP server reports | `hq` |
+| `FORBIDDEN_PATH_PREFIXES` | Comma-separated private folder names. Any write that references `<name>/...` is rejected. | none |
+| `FORBIDDEN_KEY_TERMS` | Extra terms rejected as keys, memory path segments and file key segments | none |
+| `ENV_HOSTS` | Host labels for per-project env notes | `desktop,laptop,server,cloud,other` |
+| `PINNED_SHORTCUTS` | JSON list of default Overview pins | none |
+| `ICON_ALIASES` | JSON map from your slugs to built-in icon names | none |
+| `ARTIFACT_LABELS` | JSON map of short labels for artifact cards | none |
+| `OVERWORLD_REALMS`, `OVERWORLD_LINKS` | Default grouping and links for the overworld dataset | none |
+
+`src/config.js` documents each one. `wrangler.example.jsonc` has commented examples.
+
+### Portals
+
+A portal is an optional dashboard that plugs into HQ with its own pages, REST endpoints, MCP tools, a native artifact slug and a pinned tile on the Overview. The template ships with none. To add one, write a module that exports a portal object and return it from `src/portals/index.js`. `src/portals/registry.js` lists the hooks.
+
+## Local development
+
+```sh
+cp .dev.vars.example .dev.vars
+cp wrangler.example.jsonc wrangler.jsonc   # if you haven't run setup
+npm run db:local        # apply migrations to the local D1
+npm run db:seed-fake    # optional synthetic data
+npm run dev             # http://127.0.0.1:8787
+npm test
+```
+
+Locally the dashboard still answers 503 until the Access vars are real. That is the fail-closed check working. MCP and REST work against the local database.
+
+## Updating
+
+Migrations in `migrations/` are numbered and only ever added. After pulling a newer version:
+
+```sh
+npm ci && npm test
+npx wrangler d1 migrations apply hq --remote
+npm run deploy
+```
+
+## Security notes
+
+- **Fail closed.** Missing or placeholder Access config returns 503. There is no unauthenticated fallback anywhere.
+- **No raw secrets.** `src/core/guard.js` rejects writes that contain secret-shaped values, without logging or echoing them. `credential_refs` stores pointers such as `cf:worker:VAR`, never the value.
+- **Agents propose, you approve.** Agent writes to standing rules stay `proposed` until you approve them.
+- **Everything is attributable and reversible.** Each write lands in `audit_log` in the same D1 batch as the change.
+- **Artifacts are static.** Published HTML is served with a CSP that allows no network requests and no form posts.
+
+## License
+
+MIT. See `LICENSE`.

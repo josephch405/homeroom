@@ -1,0 +1,78 @@
+{
+  // HQ: a self-hosted hub for your AI agents on Cloudflare Workers.
+  // MCP (/mcp), OpenAPI REST (/api/v1/*) and the dashboard UI, all behind your own auth.
+  //
+  // Copy this file to wrangler.jsonc, then fill in every REPLACE_WITH_* value
+  // (`npm run setup` creates the D1 / KV / R2 resources and fills their IDs for you).
+  "name": "hq",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  // global_fetch_strictly_public is required for Client ID Metadata Documents (how claude.ai identifies itself).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+
+  // Fail-closed surface: no workers.dev and no preview URLs, so the only way in is the
+  // hostname you put behind Cloudflare Access below.
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // Your hostname (must be a zone on your Cloudflare account). Uncomment after replacing it.
+  // "routes": [
+  //   { "pattern": "hq.example.com", "custom_domain": true }
+  // ],
+
+  "vars": {
+    // Public origin without trailing slash (e.g. https://hq.example.com). Empty derives it from the request.
+    "PUBLIC_URL": "",
+
+    // ── Cloudflare Access (required; HQ refuses to serve the dashboard until these are real) ──
+    // Your Zero Trust team domain, without https:// (e.g. yourteam.cloudflareaccess.com).
+    "ACCESS_TEAM": "REPLACE_WITH_ACCESS_TEAM",
+    // Application Audience (AUD) tag of the Access application protecting your hostname.
+    "ACCESS_AUD": "REPLACE_WITH_ACCESS_AUD",
+    // Comma-separated emails allowed into the dashboard.
+    "ALLOWED_EMAILS": "REPLACE_WITH_ALLOWED_EMAIL"
+
+    // ── Optional instance config (all have sensible defaults; see src/config.js) ──
+    // "HQ_TITLE": "HQ",
+    // "OWNER_NAME": "Sam",              // how agents are told to refer to you ("confirm with Sam before...")
+    // "OWNER_HANDLE": "sam",            // default task owner / recipient handle
+    // "MCP_SERVER_NAME": "hq",
+    // "FORBIDDEN_PATH_PREFIXES": "journal,medical",   // private folders that must never be referenced in HQ
+    // "FORBIDDEN_KEY_TERMS": "diary",
+    // "ENV_HOSTS": "desktop,laptop,server,cloud,other",
+    // "PINNED_SHORTCUTS": [{ "kind": "project", "slug": "my-project", "label": "My Project" }],
+    // "ICON_ALIASES": { "my-project": "chart" },
+    // "ARTIFACT_LABELS": { "weekly-report": "Weekly" },
+    // "OVERWORLD_REALMS": { "my-project": "lab" },
+    // "OVERWORLD_LINKS": [{ "a": "my-project", "b": "hq", "w": 1, "why": "shares a deploy" }]
+  },
+
+  // Worker secrets (set with `npx wrangler secret put NAME`, NEVER put them in this file):
+  //   OWNER_PASSWORD   passphrase you type on /authorize when connecting an MCP client (12+ chars)
+
+  "kv_namespaces": [
+    // Published artifacts (HTML + JSON sidecars) and their index.
+    { "binding": "HQ_KV", "id": "REPLACE_WITH_HQ_KV_ID" },
+    // OAuth 2.1 tokens, registered MCP clients, and OWNER_PASSWORD lockout counters.
+    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_OAUTH_KV_ID" }
+  ],
+
+  // Primary database: projects, context, memories, rules, messages, tasks, loops, API clients, audit log.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hq",
+      "database_id": "REPLACE_WITH_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Private object storage for binary files (/files/:key) and artifact assets/version backups.
+  "r2_buckets": [
+    {
+      "binding": "HQ_R2",
+      "bucket_name": "hq-files"
+    }
+  ]
+}

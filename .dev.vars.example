@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local `npm run dev` only (NEVER commit real secrets)
+PUBLIC_URL="http://127.0.0.1:8787"
+OWNER_PASSWORD="test-hq-owner-password-1234"

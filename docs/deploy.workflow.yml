@@ -1,0 +1,42 @@
+# Optional GitHub Actions deploy (copy to .github/workflows/deploy.yml). Deploys HQ to Cloudflare on push to main
+# or manual workflow_dispatch. Skip this if you deploy with Cloudflare Workers Builds or `npm run deploy`.
+# Does nothing until the required repository secrets and variables are configured.
+name: Deploy HQ
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hq
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Run unit tests
+        run: npm ci --no-audit --no-fund && npm test
+      - name: Deploy to Cloudflare
+        run: ./scripts/ci-deploy.sh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
+          WIDGET_TOKEN: ${{ secrets.WIDGET_TOKEN }}
+          ACCESS_AUD: ${{ vars.ACCESS_AUD }}
+          ALLOWED_EMAILS: ${{ vars.ALLOWED_EMAILS }}
+          ACCESS_WIDGET_AUD: ${{ vars.ACCESS_WIDGET_AUD }}
+          ALLOWED_WIDGET_SERVICE_IDS: ${{ vars.ALLOWED_WIDGET_SERVICE_IDS }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+          WRANGLER_SEND_METRICS: "false"

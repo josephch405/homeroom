@@ -1,0 +1,25 @@
+{
+  "name": "homeroom",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Self-hosted personal HQ on Cloudflare Workers: a shared hub for your AI agents (MCP + OpenAPI REST + dashboard).",
+  "scripts": {
+    "dev": "wrangler dev --port 8787 --ip 127.0.0.1 --host 127.0.0.1:8787",
+    "setup": "bash scripts/setup.sh",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 migrations apply hq --local",
+    "db:seed-fake": "wrangler d1 execute hq --local --file test/seed_fake.sql",
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "agents": "0.36.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}
