@@ -322,6 +322,61 @@ describe("HQ template core (no portals, config-driven)", () => {
     assert.equal(anon.status, 401);
   });
 
+  it("validates primary and secondary repo metadata consistently", async () => {
+    const { svc } = makeApp();
+    const slug = "garden";
+    await svc.upsertProject({ slug, name: "Garden" }, AGENT);
+    for (const fields of [{ repo_slug: "invalid" }, { local_paths: { laptop: 42 } }, { repo_default_branch: " " }, { last_known_sha: "no" }]) {
+      const link = { repo_slug: "example/sensors", ...fields };
+      await assert.rejects(svc.upsertProject({ slug, ...link }, AGENT), { code: "invalid_input" });
+      await assert.rejects(svc.upsertProject({ slug, link }, AGENT), { code: "invalid_input" });
+    }
+    assert.deepEqual((await svc.getProject(slug)).repos, []);
+  });
+
+  it("tracks handoffs against their own repository across edits, promotion and unlink", async () => {
+    const { svc, handler, env } = makeApp();
+    const slug = "garden";
+    const repo_slug = "example/sensors";
+    const link = (fields) => svc.upsertProject({ slug, link: { repo_slug, ...fields } }, AGENT);
+    const note = { project_slug: slug, kind: "handoff", title: "Wiring", body: "Check moisture" };
+    await svc.upsertProject({ slug, name: "Garden", repo_slug: "example/garden", last_known_sha: "111aaaa" }, AGENT);
+    await svc.saveContext({ ...note, title: "Plants" }, AGENT);
+    await assert.rejects(svc.saveContext({ ...note, repo_slug }, AGENT), /not linked/);
+    const added = await uiPost(handler, env, "/ui/api/projects", {
+      slug, link: { repo_slug, last_known_sha: "222bbbb", local_paths: { laptop: "/sensors" }, repo_default_branch: "dev" },
+    });
+    assert.equal(added.status, 200);
+    const { context_item } = await svc.saveContext({ ...note, repo_slug }, AGENT);
+    assert.equal(context_item.revision_sha, "222bbbb");
+    await link({ repo_slug: "Example/Sensors", last_known_sha: "333cccc" });
+    await svc.upsertProject({ slug, summary: "Grow food" }, AGENT);
+    const brief = await svc.getBrief({});
+    assert.equal(brief.projects[0].repo_count, 2);
+    assert.equal(brief.projects[0].stale_context_count, 1);
+    assert.equal((await svc.search("sensors")).projects[0].slug, slug);
+    assert.equal((await svc.search("Wiring")).context_items[0].is_stale, true);
+    const page = await asOwner(handler, env, "/projects/garden");
+    assert.match(await page.text(), /example\/sensors/);
+    const promotion = await svc.upsertProject({ slug, repo_slug }, AGENT);
+    assert.equal(promotion.project.last_known_sha, "333cccc");
+    assert.equal(promotion.project.repo_default_branch, "dev");
+    assert.deepEqual(promotion.project.local_paths, { laptop: "/sensors" });
+    assert.deepEqual((await svc.getProject(slug)).repos.map(r => r.role), ["primary", "component"]);
+    assert.deepEqual((await svc.listContext({ stale_only: true })).map(c => c.title), ["Wiring"]);
+    await assert.rejects(link({ remove: true }), /primary/);
+    await svc.revertAudit(promotion.audit_id, AGENT);
+    const unlink = await link({ remove: true });
+    assert.equal((await svc.getProject(slug)).repos.length, 1);
+    assert.equal((await svc.listContext({ stale_only: true })).length, 0);
+    await svc.revertAudit(unlink.audit_id, AGENT);
+    assert.equal((await svc.listContext({ stale_only: true }))[0].repo_slug, repo_slug);
+    const changed = await svc.upsertProject({ slug, repo_slug: "example/other" }, AGENT);
+    assert.equal(changed.project.last_known_sha, "");
+    assert.deepEqual(changed.project.local_paths, {});
+    assert.equal((await svc.getProject(slug)).repos.length, 2);
+  });
+
   it("runs the core loop end to end: projects, context, board, tasks, memory, rules, audit, REST", async () => {
     const { handler, env, svc } = makeApp({ OWNER_NAME: "Sam" });
     await svc.upsertProject({ slug: "garden", name: "Garden", repo_slug: "example/garden", last_known_sha: "abc1234" }, AGENT);

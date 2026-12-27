@@ -20,6 +20,7 @@ export function siteFromConfig(config) {
     title: plain(config?.title, 60) || "HQ",
     ownerName: plain(config?.ownerName, 40) || "the owner",
     ownerShort: plain(config?.ownerShort, 40) || "Owner",
+    ownerHandle: plain(config?.ownerHandle, 40).toLowerCase() || "owner",
     privateFolders: Object.freeze(prefixes.map((p) => `${p}/`)),
     // "Never stores raw secrets or journal/ notes" (footer) / "never raw secrets or journal/ notes" (hints)
     privateNotice: privateNotice(prefixes, "Never stores"),

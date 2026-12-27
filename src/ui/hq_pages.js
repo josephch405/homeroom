@@ -1,11 +1,14 @@
+import { navLinks } from "./navigation.js";
 // Server-rendered HQ dashboard pages matching hub.js's dark/light palette and strict CSP.
 // All mutations go through same-origin POST /ui/api/* with X-Requested-With: hq-ui CSRF header.
 
+import { PROJECT_SUMMARY_GUIDE, PROJECT_SUMMARY_LIMIT, SECONDARY_REPO_ROLES } from "../core/project_fields.js";
 import { buildMetaLoopDiagram } from "../core/loops.js";
 import { escapeHtml as esc } from "../security.js";
 import { FAVICON_LINK_TAG } from "./favicon.js";
 import { renderLoopCycleSvg, renderMetaLoopDiagramSvg } from "./loop_diagrams.js";
 import { DEFAULT_SITE } from "./site.js";
+import { renderTasksView } from "./tasks_page.js";
 
 const SHARED_CSS = `
 :root {
@@ -63,6 +66,26 @@ pre { margin: 6px 0 0; padding: 10px 12px; border-radius: 8px; background: var(-
 form.hq-form { display: grid; gap: 10px; }
 .form-row { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-2); }
+fieldset.scope-group { border: none; padding: 0; margin: 2px 0 0; display: flex; flex-direction: column; gap: 8px; }
+fieldset.scope-group legend { font-size: 12px; color: var(--fg-2); padding: 0; margin-bottom: 2px; }
+.scope-list { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+label.scope-opt {
+  flex-direction: row; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 10px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--line-strong);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+label.scope-opt:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); }
+label.scope-opt:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+}
+label.scope-opt input[type="checkbox"] { width: 15px; height: 15px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); flex: 0 0 auto; cursor: pointer; }
+.scope-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.scope-name { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; color: var(--fg); }
+.scope-desc { font-size: 12px; line-height: 1.4; color: var(--fg-2); }
+.scope-err { font-size: 12px; color: var(--bad); }
+.scope-err[hidden] { display: none; }
 input, select, textarea { font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 10px; }
 textarea { min-height: 72px; resize: vertical; }
 button, .btn { font: inherit; font-size: 12px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--fg); cursor: pointer; }
@@ -206,6 +229,27 @@ function formToJson(form) {
   }
   return out;
 }
+function mintApiClientForm(form) {
+  const f = formToJson(form);
+  const scopes = Array.from(form.querySelectorAll('input[name="scopes"]:checked')).map((el) => el.value);
+  const errEl = document.getElementById('mint-scope-err');
+  if (!scopes.length) {
+    if (errEl) { errEl.textContent = 'Select at least one scope.'; errEl.hidden = false; }
+    showToast('Select at least one scope', true);
+    return;
+  }
+  if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  hqPost('/ui/api/clients', { label: f.label, actor_name: f.actor_name, scopes }, {
+    onOk: (d) => {
+      document.getElementById('new-token-val').textContent = d.token;
+      const scopeEl = document.getElementById('new-token-scopes');
+      if (scopeEl) scopeEl.textContent = 'Scopes: ' + (d.client && Array.isArray(d.client.scopes) ? d.client.scopes.join(', ') : scopes.join(', '));
+      const box = document.getElementById('new-token-box');
+      if (box) { box.style.display = 'block'; box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+      showToast('Token minted — copy it now');
+    }
+  });
+}
 function toggleOAuthCap(btn) {
   const payload = { policy_key: btn.dataset.key, label: btn.dataset.label || '' };
   payload[btn.dataset.field] = btn.dataset.next === '1';
@@ -275,42 +319,38 @@ function toggleAllLoopDiagrams(btn) {
 }
 </script>`;
 
-const GEAR_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`;
-
-function navLinks(active) {
-  const normalized =
-    active === "/rules" || active === "/context"
-      ? "/memory"
-      : active === "/tasks" || active === "/loops" || active === "/work"
-        ? "/work"
-        : active === "/audit" || active === "/clients" || active === "/admin"
-          ? "/admin"
-          : active;
-  const items = [
-    ["/", "Overview", "/"],
-    ["/projects", "Projects", "/projects"],
-    ["/memory", "Memory", "/memory"],
-    ["/tasks", "Work", "/work"],
-    ["/inbox", "Board", "/inbox"],
-    ["/artifacts", "Artifacts", "/artifacts"],
-  ];
-  const mainLinks = items
-    .map(([href, label, key]) => `<a href="${href}" class="${normalized === key ? "active" : ""}">${label}</a>`)
-    .join("");
-  const adminLink = `<span class="nav-sep" aria-hidden="true"></span><a href="/audit" class="gear${normalized === "/admin" ? " active" : ""}" title="Admin: Audit &amp; Clients" aria-label="Admin (Audit &amp; Clients)">${GEAR_SVG}</a>`;
-  return mainLinks + adminLink;
-}
-
 function renderSubtabs(tabs, activeHref) {
   return `<nav class="subtabs" aria-label="Section tabs">${tabs
     .map(
       (t) =>
-        `<a href="${esc(t.href)}" class="${activeHref === t.href ? "active" : ""}">${esc(t.label)}${t.badge ? `<span class="st-badge">${esc(t.badge)}</span>` : ""}</a>`,
+        `<a href="${esc(t.href)}"${t.href === "/inbox" ? ' data-section="Board"' : ""} class="${activeHref === t.href ? "active" : ""}">${esc(t.label)}${t.badge ? `<span class="st-badge">${esc(t.badge)}</span>` : ""}</a>`,
     )
     .join("")}</nav>`;
 }
 
-export function renderHqLayout({ title, active, email, body, site = DEFAULT_SITE }) {
+function workTabs(active, { loopsBadge = "" } = {}) {
+  return renderSubtabs(
+    [
+      { href: "/tasks", label: "Tasks" },
+      { href: "/loops", label: "Loops", ...(loopsBadge ? { badge: loopsBadge } : {}) },
+      { href: "/inbox", label: "Board" },
+    ],
+    active,
+  );
+}
+
+function adminTabs(active) {
+  return renderSubtabs(
+    [
+      { href: "/audit", label: "Audit Log" },
+      { href: "/clients", label: "Clients & Tokens" },
+      { href: "/usage", label: "Usage" },
+    ],
+    active,
+  );
+}
+
+export function renderHqLayout({ title, active, email, body, site = DEFAULT_SITE, extraCss = "" }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -321,13 +361,13 @@ ${FAVICON_LINK_TAG}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@300;400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap">
-<style>${SHARED_CSS}</style>
+<style>${SHARED_CSS}${extraCss}</style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <a class="brand" href="/">${esc(site.title)}</a>
-    <nav class="top">${navLinks(active)}</nav>
+    ${navLinks(active)}
     <div class="meta">${esc(email)}</div>
   </header>
   ${body}
@@ -342,32 +382,34 @@ ${SHARED_SCRIPT}
 }
 
 export function renderProjectsPage({ site = DEFAULT_SITE, email, projects, pinnedKeys = new Set() }) {
-  const rows = projects.length
-    ? projects
-        .map(
-          (p) => {
-            const isPinned = pinnedKeys.has(`project:${p.slug}`);
-            const shortLabel = (p.name || p.slug).split(" (")[0];
-            return `
-      <div class="row">
-        <div>
-          <h3><a href="/projects/${esc(p.slug)}">${esc(p.name)}</a> <span class="mono muted">/${esc(p.slug)}</span></h3>
-          <div class="muted">${esc(p.summary || "No summary yet.")}</div>
-          <div class="mono muted" style="margin-top:4px">
-            ${p.repo_slug ? `repo: ${esc(p.repo_slug)}` : ""}${p.last_known_sha ? ` @ ${esc(p.last_known_sha.slice(0, 7))}` : ""}
-            ${p.source_of_truth ? ` · truth: ${esc(p.source_of_truth)}` : ""}
-          </div>
+  const rows = projects.map((p) => {
+    const pinned = pinnedKeys.has(`project:${p.slug}`);
+    const label = (p.name || p.slug).split(" (")[0];
+    const extra = p.repo_count - (p.repo_slug ? 1 : 0);
+    const info = [
+      ["Purpose", p.summary],
+      ["Slug", "/" + p.slug],
+      ["Repository", extra > 0 ? `${p.repo_slug} +${extra}`.trim() : p.repo_slug],
+      ["Commit", p.last_known_sha],
+      ["Source of truth", p.source_of_truth],
+      ["Channel", p.channel],
+    ].filter(([, value]) => value);
+    return `
+      <article class="project" data-status="${esc(p.status)}">
+        <div class="project-title">
+          <h2><a href="/projects/${esc(p.slug)}">${esc(p.name || p.slug)}</a></h2>
+          <button type="button" class="project-more" aria-label="Details for ${esc(label)}" aria-expanded="false"
+            aria-controls="info-${esc(p.slug)}" onclick="const info = document.getElementById(this.getAttribute('aria-controls')); info.hidden = !info.hidden; this.setAttribute('aria-expanded', String(!info.hidden))">Details</button>
         </div>
-        <div class="actions">
-          <button type="button" class="${isPinned ? "on" : ""}" data-kind="project" data-slug="${esc(p.slug)}" data-label="${esc(shortLabel)}" data-pinned="${isPinned ? "1" : "0"}" onclick="toggleHomePin(this)">${isPinned ? "★ Pinned" : "☆ Pin"}</button>
-          ${p.channel ? `<span class="pill">${esc(p.channel)}</span>` : ""}
-          <span class="pill ${p.status === "active" ? "ok" : "warn"}">${esc(p.status)}</span>
-        </div>
-      </div>`;
-          },
-        )
-        .join("")
-    : `<p class="muted">No projects indexed yet.</p>`;
+        <span class="project-status">${esc(p.status)}</span>
+        <button type="button" class="project-pin${pinned ? " on" : ""}"
+          aria-label="Pin ${esc(label)} to Overview" aria-pressed="${pinned}"
+          data-kind="project" data-slug="${esc(p.slug)}" data-label="${esc(label)}"
+          data-pinned="${pinned ? "1" : "0"}" onclick="toggleHomePin(this)">${pinned ? "★ Pinned" : "☆ Pin"}</button>
+        <dl id="info-${esc(p.slug)}" hidden>${info.map(([key, value]) =>
+          `<dt>${key}</dt><dd class="${key === "Purpose" ? "" : "mono"}">${esc(value)}</dd>`).join("")}</dl>
+      </article>`;
+  }).join("");
 
   return renderHqLayout({
     site,
@@ -375,13 +417,74 @@ export function renderProjectsPage({ site = DEFAULT_SITE, email, projects, pinne
     active: "/projects",
     email,
     body: `
-      <h1>Projects</h1>
-      <section class="panel">
-        <h2>Project Index (${projects.length})</h2>
+      <style>
+        .project-tools, .project-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; }
+        .project-tools h1 { margin-right: auto; }
+        .project-tools input { min-width: 0; }
+        .project-list { gap: 0; padding-block: 0; }
+        .project { display: grid; grid-template-columns: minmax(0, 1fr) 92px 86px; align-items: center; gap: 5px 16px; padding: 12px 0; overflow-wrap: anywhere; }
+        .project[hidden] { display: none; }
+        .project:has(~ .project:not([hidden])) { border-bottom: 1px solid var(--line); }
+        .project h2 { font: 600 16px/1.4 var(--font-body); }
+        .project h2 a { color: var(--fg); }
+        .project h2 a:hover, .project-more:hover { color: var(--accent); }
+        .project-status { font-size: 13px; text-transform: capitalize; color: var(--fg-2); }
+        .project-status::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 8px 1px 0; border-radius: 50%; background: var(--fg-3); }
+        .project[data-status="active"] .project-status::before { background: var(--good); }
+        .project[data-status="paused"] .project-status::before { background: var(--warn); }
+        .project-pin { grid-area: 1 / 3; }
+        .project-more { background: transparent; border: none; padding: 3px 0; color: var(--fg-2); }
+        .project-more::after { content: " ▾"; }
+        .project-more[aria-expanded="true"]::after { content: " ▴"; }
+        .project dl:not([hidden]) { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 12px; margin-bottom: 0; }
+        .project dd { margin: 0; color: var(--fg-2); }
+        .project-editor { display: block; }
+        .project-editor summary { cursor: pointer; font-weight: 600; }
+        .project-editor form { margin-top: 16px; }
+        @media (max-width: 640px) {
+          .project-tools h1 { width: 100%; }
+          .project-tools input { flex: 1; }
+          .project { grid-template-columns: minmax(0, 1fr) 86px; gap: 8px; }
+          .project-pin { grid-column: 2; }
+        }
+      </style>
+      <div class="project-tools">
+        <h1>Projects <span class="mono muted" id="project-count" aria-live="polite">${projects.length}</span></h1>
+        <input type="search" id="project-search" aria-label="Search projects" placeholder="Search projects">
+        <select id="project-status" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="paused">Paused</option>
+          <option value="archived">Archived</option>
+        </select>
+      </div>
+      <section class="panel project-list" aria-label="Project list">
         ${rows}
+        <p class="muted" id="project-empty" ${projects.length ? "hidden" : ""}>${projects.length ? "No matching projects." : "No projects indexed yet."}</p>
       </section>
-      <section class="panel">
-        <h2>Add / Update Project</h2>
+      <script>
+        (() => {
+          const search = document.getElementById('project-search');
+          const status = document.getElementById('project-status');
+          const projects = document.querySelectorAll('.project');
+          function filterProjects() {
+            const query = search.value.trim().toLowerCase();
+            let count = 0;
+            for (const project of projects) {
+              project.hidden = (status.value && project.dataset.status !== status.value)
+                || !project.textContent.toLowerCase().includes(query);
+              if (!project.hidden) count++;
+            }
+            document.getElementById('project-count').textContent = count;
+            document.getElementById('project-empty').hidden = count > 0;
+          }
+          search.addEventListener('input', filterProjects);
+          status.addEventListener('change', filterProjects);
+          filterProjects();
+        })();
+      </script>
+      <details class="panel project-editor" ${projects.length ? "" : "open"}>
+        <summary>Add or update a project</summary>
         <form class="hq-form" onsubmit="event.preventDefault(); hqPost('/ui/api/projects', formToJson(this))">
           <div class="form-row">
             <label>Slug *<input name="slug" required placeholder="my-project"></label>
@@ -395,16 +498,37 @@ export function renderProjectsPage({ site = DEFAULT_SITE, email, projects, pinne
             <label>Source of Truth<input name="source_of_truth" placeholder="your-org/your-repo:PLAN.md"></label>
             <label>Last Known SHA<input name="last_known_sha" placeholder="a26bfdc"></label>
           </div>
-          <label>Summary<textarea name="summary" placeholder="Short description of project scope and current focus"></textarea></label>
+          <label>Project purpose<input name="summary" maxlength="${PROJECT_SUMMARY_LIMIT}" aria-describedby="purpose-help">
+            <span id="purpose-help">${esc(PROJECT_SUMMARY_GUIDE)}</span>
+          </label>
           <div class="actions"><button class="primary" type="submit">Save Project</button></div>
         </form>
-      </section>`,
+      </details>`,
   });
 }
 
 export function renderProjectDetailPage({ site = DEFAULT_SITE, email, detail }) {
-  const { project: p, active_claims = [], context_items, env_manifests, credential_refs, tasks, recent_messages } = detail;
+  const { project: p, repos = [], active_claims = [], context_items, env_manifests, credential_refs, tasks, recent_messages } = detail;
 
+  const repoEditor = (r = {}) => `
+    <details>
+      <summary>${r.repo_slug ? "Edit link" : "Link a repository"}</summary>
+      <form class="hq-form" onsubmit="event.preventDefault(); const link = Object.fromEntries(new FormData(this)); if (!link.last_known_sha) delete link.last_known_sha; hqPost('/ui/api/projects', {slug: this.dataset.slug, link})" data-slug="${esc(p.slug)}">
+        <div class="form-row">
+          <label>Repository<input name="repo_slug" required placeholder="owner/name" value="${esc(r.repo_slug || "")}" ${r.repo_slug ? "readonly" : ""}></label>
+          <label>Role<select name="role">${SECONDARY_REPO_ROLES.map(role =>
+            `<option ${role === r.role ? "selected" : ""}>${role}</option>`).join("")}</select></label>
+          <label>Branch<input name="repo_default_branch" value="${esc(r.repo_default_branch || "main")}"></label>
+          <label>Last known SHA<input name="last_known_sha" placeholder="${esc(r.last_known_sha || "Unknown")}"></label>
+        </div>
+        <label>Description<input name="description" value="${esc(r.description || "")}"></label>
+        <label>Entry point<input name="entrypoint" value="${esc(r.entrypoint || "")}" placeholder="AGENTS.md"></label>
+        <div class="actions"><button class="primary">Save link</button>
+          ${r.repo_slug ? `<button type="button" onclick="hqPost('/ui/api/projects', {slug:this.form.dataset.slug, repo_slug:this.form.repo_slug.value})">Make primary</button>
+          <button type="button" onclick="if(confirm('Unlink this repository from HQ?')) hqPost('/ui/api/projects', {slug:this.form.dataset.slug, link:{repo_slug:this.form.repo_slug.value,remove:true}})">Unlink</button>` : ""}
+        </div>
+      </form>
+    </details>`;
   const claimsPanel = active_claims.length
     ? `
       <section class="panel">
@@ -442,6 +566,7 @@ export function renderProjectDetailPage({ site = DEFAULT_SITE, email, detail }) 
             <span class="pill ${c.lifecycle === "active" ? "ok" : "warn"}">${esc(c.lifecycle)}</span>
             ${c.active_claim ? `<span class="pill ok">claimed by ${esc(c.active_claim.owner_actor)}</span>` : ""}
             ${c.is_stale ? `<span class="pill bad">stale: ${esc(c.stale_reason)}</span>` : ""}
+            ${c.repo_slug ? `<span class="mono muted">${esc(c.repo_slug)}</span>` : ""}
             ${c.revision_sha ? `<span class="mono muted">sha ${esc(c.revision_sha.slice(0, 7))}</span>` : ""}
           </div>
           <h3>${esc(c.title)}</h3>
@@ -521,6 +646,15 @@ export function renderProjectDetailPage({ site = DEFAULT_SITE, email, detail }) 
       ${claimsPanel}
 
       <section class="panel">
+        <h2>Repositories</h2>
+        ${repos.map(r => `<div class="row"><div>
+          <a href="https://github.com/${esc(r.repo_slug)}">${esc(r.repo_slug)}</a> <span class="pill">${esc(r.role)}</span>
+          <span class="mono muted">${esc(r.repo_default_branch)} ${esc(r.last_known_sha)} ${esc(r.entrypoint)}</span>
+          ${esc(r.description)}</div>${r.role === "primary" ? "" : repoEditor(r)}</div>`).join("")}
+        ${repoEditor()}
+      </section>
+
+      <section class="panel">
         <h2>Context &amp; Handoffs (${context_items.length})</h2>
         ${ctxRows}
       </section>
@@ -533,7 +667,8 @@ export function renderProjectDetailPage({ site = DEFAULT_SITE, email, detail }) 
               <select name="kind"><option value="handoff">handoff</option><option value="decision">decision</option><option value="fact">fact</option><option value="pointer">pointer</option><option value="backlog">backlog</option></select>
             </label>
             <label>Title *<input name="title" required placeholder="Weekend 3 ACT status"></label>
-            <label>Revision SHA<input name="revision_sha" value="${esc(p.last_known_sha || "")}" placeholder="7-40 hex chars"></label>
+            ${repos.length ? `<label>Repository<select name="repo_slug">${repos.map(r => `<option>${esc(r.repo_slug)}</option>`).join("")}</select></label>` : ""}
+            <label>Revision SHA<input name="revision_sha" placeholder="Defaults to last known commit"></label>
           </div>
           <label>Body *<textarea name="body" required placeholder="Decisions, verification results, next step..."></textarea></label>
           <div class="actions"><button class="primary" type="submit">Save Context</button></div>
@@ -594,6 +729,7 @@ export function renderInboxPage({ site = DEFAULT_SITE, email, messages, filterSt
     active: "/inbox",
     email,
     body: `
+      ${workTabs("/inbox")}
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
         <h1>Agent Board</h1>
         <div class="actions">${filters}</div>
@@ -775,66 +911,47 @@ export function renderRulesPage({ site = DEFAULT_SITE, email, rules, filterScope
   });
 }
 
-export function renderTasksPage({ site = DEFAULT_SITE, email, tasks }) {
-  const rows = tasks.length
-    ? tasks
-        .map(
-          (t) => `
-      <div class="row">
-        <div style="flex:1;min-width:240px">
-          <div class="actions" style="margin-bottom:4px">
-            <span class="pill ${t.priority === "high" ? "bad" : ""}">${esc(t.priority)}</span>
-            <span class="pill ${t.status === "done" ? "ok" : "warn"}">${esc(t.status)}</span>
-            ${t.waiting_on ? `<span class="pill warn">waiting on ${esc(t.waiting_on)}</span>` : ""}
-            ${t.is_snoozed ? `<span class="pill">snoozed until ${esc(t.snoozed_until)}</span>` : ""}
-            ${t.active_claim ? `<span class="pill ok">claimed by ${esc(t.active_claim.owner_actor)}</span>` : ""}
-            ${t.project_slug ? `<a class="pill" href="/projects/${esc(t.project_slug)}">${esc(t.project_slug)}</a>` : ""}
-            <span class="mono muted">due: ${esc(t.due_at || "none")} · owner: ${esc(t.owner)}</span>
-          </div>
-          <h3>${esc(t.title)}</h3>
-          ${t.details ? `<div class="muted">${esc(t.details)}</div>` : ""}
-        </div>
-        <div class="actions">
-          ${t.status !== "done" ? `<button class="primary" onclick="hqPost('/ui/api/tasks', { id: '${esc(t.id)}', status: 'done' })">Done</button>` : ""}
-        </div>
-      </div>`,
-        )
-        .join("")
-    : `<p class="muted">No tasks yet.</p>`;
-
-  const workSubtabs = renderSubtabs(
-    [
-      { href: "/tasks", label: "Tasks" },
-      { href: "/loops", label: "Loops" },
-    ],
-    "/tasks",
-  );
-
-  return renderHqLayout({
+export function renderTasksPage({
+  site = DEFAULT_SITE,
+  email,
+  tasks = [],
+  projects = [],
+  loopsAttentionCount = 0,
+  nowIso = new Date().toISOString(),
+  initialView = "",
+  initialProject = "",
+  initialQuery = "",
+}) {
+  return renderTasksView({
     site,
-    title: "Tasks & Deadlines",
-    active: "/work",
     email,
+    tasks,
+    projects,
+    loopsAttentionCount,
+    nowIso,
+    initialView,
+    initialProject,
+    initialQuery,
+    renderLayout: renderHqLayout,
+    renderSubtabs,
+    workSubtabs: workTabs("/tasks", { loopsBadge: loopsAttentionCount > 0 ? String(loopsAttentionCount) : "" }),
+  });
+}
+
+export function renderUsagePage({ site = DEFAULT_SITE, email, usage }) {
+  return renderHqLayout({
+    site, email, title: "Navigation usage", active: "/admin",
     body: `
-      ${workSubtabs}
-      <h1>Tasks &amp; Deadlines</h1>
-      <section class="panel"><h2>Tasks (${tasks.length})</h2>${rows}</section>
+      ${adminTabs("/usage")}
+      <h1>Navigation usage</h1>
       <section class="panel">
-        <h2>Add Task / Deadline</h2>
-        <form class="hq-form" onsubmit="event.preventDefault(); hqPost('/ui/api/tasks', formToJson(this))">
-          <div class="form-row">
-            <label>Title *<input name="title" required placeholder="Renew the domain before it lapses"></label>
-            <label>Due Date / ISO<input name="due_at" placeholder="2026-12-21"></label>
-            <label>Project Slug<input name="project_slug" placeholder="optional"></label>
-            <label>Priority<select name="priority"><option value="normal">normal</option><option value="high">high</option><option value="low">low</option></select></label>
-          </div>
-          <div class="form-row">
-            <label>Waiting On (optional label)<input name="waiting_on" placeholder="e.g. Alex, vendor, another agent"></label>
-            <label>Snooze Until (optional ISO date)<input name="snoozed_until" placeholder="e.g. 2027-01-05"></label>
-          </div>
-          <label>Details<textarea name="details" placeholder="Context or checklist"></textarea></label>
-          <div class="actions"><button class="primary" type="submit">Add Task</button></div>
-        </form>
+        <h2>Last 30 days</h2>
+        <div class="muted">Counts clicks in the main navigation and on Board under Work across signed-in devices. Direct visits, refreshes and dashboard shortcuts are excluded.</div>
+        <table class="hq-tbl">
+          <thead><tr><th>Section</th><th>Clicks</th><th>Days used</th></tr></thead>
+          <tbody>${usage.map(row => `<tr><td>${esc(row.section)}</td><td>${row.clicks}</td><td>${row.days}</td></tr>`).join("")}</tbody>
+        </table>
+        <div class="muted">Daily totals use UTC. HQ stores no user or device identifiers in these counts. Older totals are removed on the next click.</div>
       </section>`,
   });
 }
@@ -868,13 +985,7 @@ export function renderAuditPage({ site = DEFAULT_SITE, email, entries }) {
         .join("")
     : `<p class="muted">No audit entries yet.</p>`;
 
-  const adminSubtabs = renderSubtabs(
-    [
-      { href: "/audit", label: "Audit Log" },
-      { href: "/clients", label: "Clients & Tokens" },
-    ],
-    "/audit",
-  );
+  const adminSubtabs = adminTabs("/audit");
 
   return renderHqLayout({
     site,
@@ -940,13 +1051,7 @@ export function renderClientsPage({ site = DEFAULT_SITE, email, clients, oauthAv
         .join("")
     : `<p class="muted">No REST API tokens minted yet.</p>`;
 
-  const adminSubtabs = renderSubtabs(
-    [
-      { href: "/audit", label: "Audit Log" },
-      { href: "/clients", label: "Clients & Tokens" },
-    ],
-    "/clients",
-  );
+  const adminSubtabs = adminTabs("/clients");
 
   return renderHqLayout({
     site,
@@ -971,24 +1076,43 @@ export function renderClientsPage({ site = DEFAULT_SITE, email, clients, oauthAv
       </section>
       <div id="new-token-box" class="banner good" style="display:none">
         <strong>Token created (shown ONCE — copy now):</strong>
+        <div id="new-token-scopes" class="mono muted" style="margin-top:4px"></div>
         <pre id="new-token-val"></pre>
       </div>
       <section class="panel">
         <h2>Mint Per-Client Bearer Token</h2>
-        <form class="hq-form" onsubmit="event.preventDefault(); const f = formToJson(this); const scopeMap = { rw: ['hq:read','hq:write'], r: ['hq:read'], pub: ['artifacts:publish'], rpub: ['hq:read','artifacts:publish'], all: ['hq:read','hq:write','artifacts:publish'] }; const scopes = scopeMap[f.scope_mode] || ['hq:read']; hqPost('/ui/api/clients', { label: f.label, actor_name: f.actor_name, scopes }, { onOk: (d) => { document.getElementById('new-token-val').textContent = d.token; document.getElementById('new-token-box').style.display = 'block'; showToast('Token minted — copy it now'); } })">
+        <form class="hq-form" id="mint-client-form" onsubmit="event.preventDefault(); mintApiClientForm(this);">
           <div class="form-row">
             <label>Label *<input name="label" required placeholder="iPhone Shortcuts"></label>
             <label>Actor Name *<input name="actor_name" required placeholder="iphone-shortcuts"></label>
-            <label>Scopes
-              <select name="scope_mode">
-                <option value="rw">hq:read + hq:write</option>
-                <option value="r">hq:read only</option>
-                <option value="pub">artifacts:publish only (least privilege)</option>
-                <option value="rpub">hq:read + artifacts:publish</option>
-                <option value="all">hq:read + hq:write + artifacts:publish</option>
-              </select>
-            </label>
           </div>
+          <fieldset class="scope-group">
+            <legend>Scopes * <span class="muted">(pick one or more)</span></legend>
+            <div class="scope-list">
+              <label class="scope-opt">
+                <input type="checkbox" name="scopes" value="hq:read" checked>
+                <span class="scope-copy">
+                  <span class="scope-name">hq:read</span>
+                  <span class="scope-desc">Read projects, tasks, memories, board, files, and artifact metadata.</span>
+                </span>
+              </label>
+              <label class="scope-opt">
+                <input type="checkbox" name="scopes" value="hq:write">
+                <span class="scope-copy">
+                  <span class="scope-name">hq:write</span>
+                  <span class="scope-desc">Create/update tasks, context, memories, board messages, and private R2 files.</span>
+                </span>
+              </label>
+              <label class="scope-opt">
+                <input type="checkbox" name="scopes" value="artifacts:publish">
+                <span class="scope-copy">
+                  <span class="scope-name">artifacts:publish</span>
+                  <span class="scope-desc">Publish HTML/JSON artifacts, upload <code>artifacts/*</code> R2 assets, and check artifact metadata/assets (least privilege for CI).</span>
+                </span>
+              </label>
+            </div>
+            <div id="mint-scope-err" class="scope-err" role="alert" hidden></div>
+          </fieldset>
           <div class="actions"><button class="primary" type="submit">Mint Token</button></div>
         </form>
       </section>
@@ -1023,7 +1147,7 @@ export function renderArtifactsPage({ site = DEFAULT_SITE, email, artifacts, pin
           const tone = a.tone || "indigo";
           const g = a.glance || null;
           const maskCls = g?.sensitive ? " mask-amt" : "";
-          const upd = formatShortDate(a.updated_at);
+          const upd = a.updated_label || formatShortDate(a.updated_at);
           const hasCover = Boolean(a.preview_url);
 
           const visualBg = hasCover
@@ -1153,6 +1277,14 @@ export function renderLoopsPage({ site = DEFAULT_SITE, email, loops, summary = n
     return extra ? `${main} (${extra})` : main;
   };
 
+  const auditRows = loops.flatMap(({ id, coverage: c }) => {
+    const gaps = c?.missing_reports?.slice(c.overdue ? 1 : 0) ?? [];
+    const duplicates = c?.possible_duplicates ?? [];
+    if (!gaps.length && !duplicates.length) return [];
+    const dates = slots => slots.map(t => esc(t.slice(0, 16).replace("T", " "))).join("<br>") || "—";
+    return [`<tr><td>${esc(id)}</td><td>${dates(gaps)}</td><td>${dates(duplicates)}</td></tr>`];
+  });
+
   const rows = loops.length
     ? loops
         .map((l) => {
@@ -1194,12 +1326,17 @@ export function renderLoopsPage({ site = DEFAULT_SITE, email, loops, summary = n
           <td style="white-space:nowrap">
             <span class="pill ${healthTone(l.health.state)}">${esc(l.health.state)}</span>
             ${l.health.consecutive_failures > 0 ? `<div class="mono muted" style="margin-top:3px">${l.health.consecutive_failures} fail${l.health.consecutive_failures === 1 ? "" : "s"}</div>` : ""}
+            ${l.coverage?.overdue ? `<div>Overdue report for ${esc(l.coverage.missing_reports[0])}</div>` : ""}
+            ${l.coverage?.unsupported ? "<div>Check schedule</div>" : ""}
+            ${l.health.last_ok_at ? `<div class="mono muted">Last OK ${esc(l.health.last_ok_at)}</div>` : ""}
             ${l.health.last_run_at ? `<div class="mono muted" style="margin-top:3px">${esc(l.health.last_run_at.slice(0, 10))}</div>` : ""}
           </td>
           <td style="min-width:170px">
             <div><span class="pill">${esc(l.runner.kind)}</span></div>
             <div class="mono muted" style="margin-top:3px;word-break:break-all">${esc(l.runner.ref)}</div>
             <div class="mono muted" style="margin-top:2px">${esc(formatSched(l.schedule))}</div>
+            ${l.coverage?.next_expected_at ? `<div class="mono muted">Next ${esc(l.coverage.next_expected_at)}</div>` : ""}
+            ${(l.schedule.extra_crons || []).map(c => `<div class="mono muted">${esc(c)}</div>`).join("")}
           </td>
           <td style="white-space:nowrap">
             <span class="pill ${effectTone(l.effects.level)}">${esc(l.effects.level)}</span>
@@ -1240,18 +1377,12 @@ export function renderLoopsPage({ site = DEFAULT_SITE, email, loops, summary = n
     : "";
 
   const activeCount = summary?.active_count ?? loops.filter((l) => l.status === "ACTIVE").length;
-  const attnCount = summary
+  const attnCount = summary?.attention_count ?? (summary
     ? Number(summary.failing_count || 0) + Number(summary.stale_count || 0) + Number(summary.due_for_review_count || 0) + Number(summary.past_end_count || 0)
-    : 0;
+    : 0);
   const agentSessCount = summary?.agent_session_count ?? loops.filter((l) => l.status === "ACTIVE" && l.cost.agent_session).length;
 
-  const workSubtabs = renderSubtabs(
-    [
-      { href: "/tasks", label: "Tasks" },
-      { href: "/loops", label: "Loops" },
-    ],
-    "/loops",
-  );
+  const workSubtabs = workTabs("/loops");
 
   const metaLoopSvg = renderMetaLoopDiagramSvg(loops, summary, { ownerShort: site.ownerShort });
   const metaDiagram = buildMetaLoopDiagram(loops, summary, { ownerShort: site.ownerShort });
@@ -1280,6 +1411,13 @@ export function renderLoopsPage({ site = DEFAULT_SITE, email, loops, summary = n
         <div class="stat"><div class="kicker">Agent Sessions</div><div class="num">${agentSessCount}</div></div>
         <div class="stat"><div class="kicker">Showing (${esc(filterStatus)})</div><div class="num">${loops.length}</div></div>
       </section>
+      ${filterStatus === "attention" ? `<a href="${buildUrl({ status: "active" })}#report-audit">View report audit</a>` :
+        `<details class="panel" id="report-audit">
+          <summary>Report audit · ${auditRows.length} loop${auditRows.length === 1 ? "" : "s"}</summary>
+          ${auditRows.length ? `<div class="tbl-wrap"><table class="hq-tbl">
+            <thead><tr><th>Loop</th><th>Earlier missing reports (UTC)</th><th>Possible duplicates (UTC)</th></tr></thead>
+            <tbody>${auditRows.join("")}</tbody></table></div>` : "<p>No recent gaps or duplicates in this view.</p>"}
+        </details>`}
       <section class="panel meta-loop-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <span class="kicker">Meta-Loop Architecture · Inner Operational Loops &amp; Outer Governance Ring</span>
@@ -1419,6 +1557,7 @@ export function renderContextPage({
             <span class="pill">${esc(c.kind)}</span>
             <span class="pill ${c.lifecycle === "active" ? "ok" : ""}">${esc(c.lifecycle)}</span>
             ${c.is_stale ? `<span class="pill warn">stale: ${esc(c.stale_reason || "outdated")}</span>` : ""}
+            ${c.repo_slug ? `<span class="mono muted">${esc(c.repo_slug)}</span>` : ""}
             ${c.revision_sha ? `<span class="mono muted">@ ${esc(c.revision_sha.slice(0, 7))}</span>` : ""}
             <span class="mono muted">by ${esc(c.updated_by)} · ${esc((c.updated_at || "").slice(0, 10))}</span>
           </div>

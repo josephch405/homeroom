@@ -27,6 +27,7 @@ const DEFAULT_TTL_SECONDS = 300;
 const MAX_TTL_SECONDS = 900;
 const DEFAULT_FILE_MAX_BYTES = 25 * 1024 * 1024; // 25 MiB
 const HARD_FILE_MAX_BYTES = 50 * 1024 * 1024; // 50 MiB
+export const ARTIFACT_FILE_PREFIX = "artifacts/";
 const FILE_KEY_RE = /^[a-z0-9][a-z0-9._/-]{0,199}$/;
 const DOT_SEGMENT_RE = /(?:^|\/)\.\.?(?:$|\/)/;
 
@@ -59,6 +60,21 @@ export function cleanFileKey(rawKey, policy = OPEN_GUARD_POLICY) {
     throw new HqValidationError("forbidden_private_data", "Rejected forbidden private path segment in file key.", 422);
   }
   return key;
+}
+
+export function cleanFilePrefix(rawPrefix, policy = OPEN_GUARD_POLICY) {
+  const prefix = cleanString(rawPrefix, 200, "prefix", true).replace(/\\/g, "/");
+  if (!FILE_KEY_RE.test(prefix) || prefix.includes("..") || prefix.includes("//") || prefix.startsWith("/")) {
+    throw new HqValidationError(
+      "invalid_input",
+      "File prefix must be 1-200 lowercase chars (a-z, 0-9, '.', '_', '-', '/') with no '..' or leading '/'",
+      400,
+    );
+  }
+  if (DOT_SEGMENT_RE.test(prefix) || (policy.segmentRe && policy.segmentRe.test(prefix))) {
+    throw new HqValidationError("forbidden_private_data", "Rejected forbidden private path segment in file prefix.", 422);
+  }
+  return prefix;
 }
 
 function clampTtl(raw) {
@@ -223,18 +239,28 @@ export async function createDownloadTicket(env, input, { actor, via = "mcp", ori
   };
 }
 
-export async function listFiles(env, { project_slug, limit = 50 } = {}) {
+export async function listFiles(env, { project_slug, prefix, limit = 50 } = {}) {
   const db = requireDb(env);
   const lim = Math.min(100, Math.max(1, Math.trunc(Number(limit) || 50)));
+  const clauses = [];
+  const binds = [];
   if (project_slug) {
     const slug = cleanSlug(project_slug, "project_slug", true);
-    const res = await db
-      .prepare("SELECT * FROM files WHERE project_slug = ?1 ORDER BY updated_at DESC LIMIT ?2")
-      .bind(slug, lim)
-      .all();
-    return res.results ?? [];
+    binds.push(slug);
+    clauses.push(`project_slug = ?${binds.length}`);
   }
-  const res = await db.prepare("SELECT * FROM files ORDER BY updated_at DESC LIMIT ?1").bind(lim).all();
+  if (prefix) {
+    const cleaned = cleanFilePrefix(prefix, guardFor(env));
+    const escapedLike = cleaned.replace(/[\\%_]/g, "\\$&") + "%";
+    binds.push(escapedLike);
+    clauses.push(`key LIKE ?${binds.length} ESCAPE '\\'`);
+  }
+  binds.push(lim);
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")} ` : "";
+  const res = await db
+    .prepare(`SELECT * FROM files ${where}ORDER BY updated_at DESC LIMIT ?${binds.length}`)
+    .bind(...binds)
+    .all();
   return res.results ?? [];
 }
 

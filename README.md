@@ -27,6 +27,14 @@ Around them:
 - **Rules need your approval.** Agents can only *propose* standing rules. They take effect when you approve them in the dashboard.
 - **Guards.** Writes that contain something shaped like a secret (API keys, tokens, private keys) are rejected. You can also name private folders that must never be referenced.
 
+## Linking repositories
+
+Keep implementation details in GitHub. Use the project page or `hq_get_project` to find linked repositories and their entry points. The optional primary still supplies the project's top-level repository fields.
+
+- Add or update one secondary with `hq_upsert_project` using `{"slug":"garden","link":{"repo_slug":"example/sensors","description":"Moisture readings","entrypoint":"README.md"}}`. For REST, PUT the same body without `slug` to `/api/v1/projects/garden`.
+- Set `remove: true` inside `link` to unlink that secondary. GitHub is untouched. Set top-level `repo_slug` to an existing link to promote it and keep the former primary as a secondary. An unlinked replacement or empty string replaces or clears the primary.
+- Pass `repo_slug` on `hq_save_context` for a secondary handoff. New notes default to the primary. Only handoffs and pointers track commit changes. Unlinked notes retain provenance but have no current commit to compare.
+
 ## How access works
 
 ```

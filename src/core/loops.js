@@ -187,6 +187,11 @@ export function normalizeLoopWrite(
     if (cron && cron.split(/\s+/).length !== 5) {
       throw new HqValidationError("invalid_input", "schedule.cron must have 5 whitespace-separated fields", 400);
     }
+    const extra = rawSched.extra_crons ?? [];
+    if (!Array.isArray(extra) || extra.length > 8 || (extra.length && !cron) ||
+        extra.some(c => typeof c !== "string" || c.length > 80 || c.trim().split(/\s+/).length !== 5)) {
+      throw new HqValidationError("invalid_input", "extra_crons requires cron and up to eight additional 5-field schedules", 400);
+    }
     const tz = cleanString(rawSched.tz ?? input.schedule_tz ?? existingSchedule?.tz ?? "UTC", 64, "schedule.tz", false) || "UTC";
     const slackRaw = rawSched.slack ?? input.schedule_slack;
     let slack = "";
@@ -195,6 +200,7 @@ export function normalizeLoopWrite(
     }
     scheduleObj = {
       ...(cron ? { cron } : {}),
+      ...(extra.length ? { extra_crons: extra.map(c => c.trim()) } : {}),
       ...(onceAt ? { once_at: onceAt } : {}),
       ...(onEvent ? { on_event: onEvent } : {}),
       tz,
@@ -685,6 +691,10 @@ export function formatLoopYaml(loop) {
     "schedule:",
   ];
   if (loop.schedule?.cron) lines.push(`  cron: ${yamlScalar(loop.schedule.cron)}`);
+  if (loop.schedule?.extra_crons?.length) {
+    lines.push("  extra_crons:");
+    for (const c of loop.schedule.extra_crons) lines.push(`    - ${yamlScalar(c)}`);
+  }
   if (loop.schedule?.once_at) lines.push(`  once_at: ${yamlScalar(loop.schedule.once_at)}`);
   if (loop.schedule?.on_event) lines.push(`  on_event: ${yamlScalar(loop.schedule.on_event)}`);
   if (loop.schedule?.tz) lines.push(`  tz: ${yamlScalar(loop.schedule.tz)}`);

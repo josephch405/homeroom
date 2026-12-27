@@ -1,16 +1,23 @@
 // Streamable HTTP MCP server on /mcp for Claude, ChatGPT MCP, Gemini, and other MCP clients.
 // Protected by @cloudflare/workers-oauth-provider (OAuth 2.1 + PKCE + DCR + CIMD).
 
+import { PROJECT_SUMMARY_GUIDE, PROJECT_SUMMARY_LIMIT, SECONDARY_REPO_ROLES } from "./core/project_fields.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { getArtifactData, listArtifacts, publishArtifact } from "./artifacts.js";
-import { HqValidationError } from "./core/guard.js";
+import { guardPolicyFromConfig, HqValidationError } from "./core/guard.js";
 import { createHqService } from "./core/service.js";
 import { resolveHqConfig } from "./config.js";
 import { defaultPinnedShortcuts, enabledPortals } from "./portals/registry.js";
 import { baseUrl } from "./security.js";
-import { createDownloadTicket, createUploadTicket, listFiles } from "./tickets.js";
+import {
+  ARTIFACT_FILE_PREFIX,
+  cleanFileKey,
+  createDownloadTicket,
+  createUploadTicket,
+  listFiles,
+} from "./tickets.js";
 
 const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
 const fail = (message) => ({ content: [{ type: "text", text: message }], isError: true });
@@ -102,7 +109,7 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
     {
       title: "Get full project detail",
       description:
-        "Returns one project's metadata, active context items (decisions, handoffs, facts, pointers, backlog) with computed " +
+        "Returns one project's metadata, linked repos (primary first), active context items (decisions, handoffs, facts, pointers, backlog) with computed " +
         "staleness vs last_known_sha, per-host env manifests, credential references (never raw secrets), open tasks, and recent messages.",
       inputSchema: z.object({
         project_slug: z.string().describe("Project slug, e.g. 'website', 'garden', 'taxes'"),
@@ -244,10 +251,20 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
       inputSchema: z.object({
         slug: z.string().describe("Lowercase slug, e.g. 'my-project'"),
         name: z.string().optional(),
-        summary: z.string().optional(),
+        summary: z.string().max(PROJECT_SUMMARY_LIMIT).optional().describe(PROJECT_SUMMARY_GUIDE),
         status: z.enum(["active", "paused", "archived"]).optional(),
         channel: z.string().optional(),
         repo_slug: z.string().optional().describe("e.g. 'your-org/your-repo'"),
+        link: z.object({
+          repo_slug: z.string(),
+          role: z.enum(SECONDARY_REPO_ROLES).optional(),
+          description: z.string().optional(),
+          entrypoint: z.string().optional(),
+          repo_default_branch: z.string().optional(),
+          local_paths: z.record(z.string(), z.string()).optional(),
+          last_known_sha: z.string().optional(),
+          remove: z.boolean().optional(),
+        }).optional().describe("With slug alone, edit one secondary repo or unlink with remove=true. Set top-level repo_slug separately to promote."),
         repo_default_branch: z.string().optional(),
         local_paths: z.record(z.string(), z.string()).optional().describe("Map of host -> path"),
         source_of_truth: z.string().optional().describe("Canonical doc/repo file path or URL"),
@@ -275,6 +292,7 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
         compact_summary: z.string().optional().describe("Short 1-2 line summary for compact views"),
         body: z.string(),
         source: z.string().optional(),
+        repo_slug: z.string().optional().describe("Linked owner/repo for revision tracking. Defaults to primary on creation."),
         revision_sha: z.string().optional(),
         fresh_until: z.string().optional().describe("Optional ISO timestamp after which item is flagged stale"),
         lifecycle: z.enum(["active", "superseded", "archived"]).optional(),
@@ -640,8 +658,8 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
       title: "Mint a single-use upload ticket URL (zero LLM token burn)",
       description:
         "Mint a short-lived (default 5 min, single-use) PUT upload URL so a local script/curl can upload large HTML artifacts " +
-        "(target_kind='artifact', requires artifacts:publish) or binary files to R2 (target_kind='file', requires hq:write + HQ_R2) " +
-        "without passing file bytes through the LLM.",
+        "(target_kind='artifact', requires artifacts:publish), artifact assets (target_kind='file' under artifacts/, requires artifacts:publish or hq:write), " +
+        "or private binary files to R2 (target_kind='file', requires hq:write + HQ_R2) without passing file bytes through the LLM.",
       inputSchema: z.object({
         target_kind: z.enum(["artifact", "file"]).optional().describe("Default 'artifact'"),
         slug: z.string().optional().describe("Artifact slug when target_kind='artifact' (e.g. 'weekly-report')"),
@@ -665,7 +683,22 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
       if (kind === "artifact" && !policy.allowArtifacts) {
         return fail("Insufficient scope: minting artifact upload tickets requires artifact publishing enabled (toggle live in HQ /clients).");
       }
-      if (kind !== "artifact" && !policy.allowWrite) {
+      if (kind === "file" && !policy.allowWrite) {
+        if (!policy.allowArtifacts) {
+          return fail("Insufficient scope: minting file upload tickets requires write permission enabled (toggle live in HQ /clients).");
+        }
+        try {
+          const cleanedKey = cleanFileKey(args.key ?? args.target_key, guardPolicyFromConfig(config));
+          if (!cleanedKey.startsWith(ARTIFACT_FILE_PREFIX)) {
+            return fail(
+              `Insufficient scope: artifact publishing only permits file uploads under ${ARTIFACT_FILE_PREFIX}; enable write permission in HQ /clients for other keys.`,
+            );
+          }
+        } catch (err) {
+          if (err instanceof HqValidationError) return fail(`[${err.code}] ${err.message}`);
+          return fail(err instanceof Error ? err.message : "Invalid file key");
+        }
+      } else if (kind !== "artifact" && kind !== "file" && !policy.allowWrite) {
         return fail("Insufficient scope: minting file upload tickets requires write permission enabled (toggle live in HQ /clients).");
       }
       try {
@@ -699,9 +732,10 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
     "hq_list_files",
     {
       title: "List private HQ R2 files",
-      description: "List uploaded private files indexed in HQ D1 (optional project_slug filter).",
+      description: "List uploaded private files indexed in HQ D1 (optional project_slug or prefix filter).",
       inputSchema: z.object({
         project_slug: z.string().optional(),
+        prefix: z.string().optional().describe("Optional key prefix filter, e.g. 'artifacts/my-app/'"),
         limit: z.number().int().min(1).max(100).optional(),
       }),
       annotations: readOnly,
@@ -752,6 +786,7 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
         schedule: z
           .object({
             cron: z.string().optional().describe("5-field cron expression"),
+            extra_crons: z.array(z.string().max(80)).max(8).optional().describe("Additional schedules in the same timezone"),
             once_at: z.string().optional().describe("RFC 3339 one-off timestamp"),
             on_event: z.string().optional().describe("Event trigger description"),
             tz: z.string().optional().describe("IANA timezone (default UTC)"),
