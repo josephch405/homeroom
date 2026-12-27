@@ -11,6 +11,7 @@ import { createHqService } from "./core/service.js";
 import { resolveHqConfig } from "./config.js";
 import { defaultPinnedShortcuts, enabledPortals } from "./portals/registry.js";
 import { baseUrl } from "./security.js";
+import { VERSION } from "./version.js";
 import {
   ARTIFACT_FILE_PREFIX,
   cleanFileKey,
@@ -64,7 +65,7 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
   const guarded = config.forbiddenPathPrefixes.length
     ? `raw secrets and ${config.forbiddenPathPrefixes.map((p) => `${p}/`).join(", ")} paths`
     : "raw secrets";
-  const server = new McpServer({ name: config.mcpServerName, version: "0.5.5" });
+  const server = new McpServer({ name: config.mcpServerName, version: VERSION });
   const svc = createHqService(env.DB, { config, defaultPins: defaultPinnedShortcuts(env, config) });
   const actor = typeof props?.actor === "string" && props.actor.trim() ? props.actor.trim() : "mcp-client";
   const grantId = typeof authMeta?.grantId === "string" ? authMeta.grantId : "";

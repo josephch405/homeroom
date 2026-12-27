@@ -124,7 +124,35 @@ Everything personal is configuration, set as `vars` in `wrangler.jsonc`. All of 
 
 ### Portals
 
-A portal is an optional dashboard that plugs into HQ with its own pages, REST endpoints, MCP tools, a native artifact slug and a pinned tile on the Overview. The template ships with none. To add one, write a module that exports a portal object and return it from `src/portals/index.js`. `src/portals/registry.js` lists the hooks.
+A portal is an optional dashboard that plugs into HQ with its own pages, REST endpoints, MCP tools, a native artifact slug and a pinned tile on the Overview. Homeroom ships with none. To add one, write a module that exports a portal object and add it to the list in `src/portals/index.js`. `src/portals/registry.js` lists the hooks.
+
+## Install it as a package
+
+A clone is the quickest way to start. If you plan to add your own portals, keep them in a separate (private) repo and install Homeroom as a dependency instead. Updating is then a version bump, with no merges.
+
+```sh
+npm install https://github.com/josephch405/homeroom/releases/download/v0.6.0/homeroom-0.6.0.tgz
+npm install --save-dev wrangler
+```
+
+`src/worker.js` in your repo:
+
+```js
+import { createHomeroom } from "homeroom";
+import { myPortal } from "./portals/my-portal.js";
+
+export default createHomeroom({ portals: [myPortal] });
+```
+
+Copy `node_modules/homeroom/wrangler.example.jsonc` to `wrangler.jsonc`, fill it in, and point the database at the packaged migrations:
+
+```jsonc
+"migrations_dir": "node_modules/homeroom/migrations"
+```
+
+- **Portals** import core helpers from `homeroom/portal` only. The rest of `src/` can change in any release.
+- **Tests** import from `homeroom/testing`. Call `setPortals([...])` first so your portals are registered.
+- **Your own tables** don't belong in the packaged migrations folder. Use a separate D1 database for them.
 
 ## Local development
 
@@ -141,7 +169,7 @@ Locally the dashboard still answers 503 until the Access vars are real. That is 
 
 ## Updating
 
-Migrations in `migrations/` are numbered and only ever added. After pulling a newer version:
+Migrations in `migrations/` are numbered and only ever added. Check `CHANGELOG.md` for upgrade notes, then, after pulling or installing a newer version:
 
 ```sh
 npm ci && npm test

@@ -1,6 +1,6 @@
 {
   "name": "homeroom",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -22,5 +22,11 @@
   },
   "devDependencies": {
     "wrangler": "^4.173.1"
+  },
+  "exports": {
+    ".": "./src/homeroom.js",
+    "./portal": "./src/portal.js",
+    "./testing": "./test/testing.mjs",
+    "./package.json": "./package.json"
   }
 }

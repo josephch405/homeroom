@@ -3,6 +3,7 @@ import { navLinks } from "./navigation.js";
 // The HQ Command Center: pinned glance widgets, board, tasks, memory, projects, audit, clients.
 
 import { escapeHtml as esc } from "../security.js";
+import { VERSION } from "../version.js";
 import { FAVICON_LINK_TAG } from "./favicon.js";
 import { DEFAULT_SITE } from "./site.js";
 
@@ -319,7 +320,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; font-size: 12px; 
   ${dockSection}
   ${hqSection}
   <footer>
-    <span>HQ v0.5.3 · Guarded by Cloudflare Zero Trust Access (fail-closed JWT verification).</span>
+    <span>HQ v${VERSION} · Guarded by Cloudflare Zero Trust Access (fail-closed JWT verification).</span>
     <span>${esc(site.privateNotice)}.</span>
   </footer>
 </div>

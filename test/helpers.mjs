@@ -4,6 +4,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+/** This package's migrations, wherever it is installed. */
+export const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
 export const TEST_TEAM = "example-team.cloudflareaccess.com";
 export const TEST_HQ_AUD = "aud-hq-test-0001";
@@ -116,14 +120,13 @@ export function createBaseTestEnv(overrides = {}) {
 export function createTestD1({ through = null } = {}) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
-  const migrationsDir = path.resolve("migrations");
   const files = fs
-    .readdirSync(migrationsDir)
+    .readdirSync(MIGRATIONS_DIR)
     .filter((f) => f.endsWith(".sql"))
     .sort();
   const applied = new Set();
   const applyMigration = (f) => {
-    sqlite.exec(fs.readFileSync(path.join(migrationsDir, f), "utf8"));
+    sqlite.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, f), "utf8"));
     applied.add(f);
   };
   for (const f of files) {
