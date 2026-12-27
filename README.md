@@ -131,9 +131,11 @@ A portal is an optional dashboard that plugs into HQ with its own pages, REST en
 A clone is the quickest way to start. If you plan to add your own portals, keep them in a separate (private) repo and install Homeroom as a dependency instead. Updating is then a version bump, with no merges.
 
 ```sh
-npm install https://github.com/josephch405/homeroom/releases/download/v0.6.0/homeroom-0.6.0.tgz
+npm install https://github.com/josephch405/homeroom/archive/refs/tags/v0.6.0.tar.gz
 npm install --save-dev wrangler
 ```
+
+No npm account or token is needed. To pin an exact commit instead of a release, use `archive/<full commit SHA>.tar.gz`. Either way your lockfile records the file's hash, and `npm ci` stops if it ever changes.
 
 `src/worker.js` in your repo:
 
