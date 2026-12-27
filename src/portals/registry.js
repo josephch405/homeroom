@@ -2,8 +2,8 @@
 //
 // A portal is an optional, self-contained dashboard that plugs into HQ: its own routes, REST
 // endpoints, MCP tools, a "native" artifact slug, and a pinned Overview tile. Core HQ never imports
-// a portal directly. It only walks the list returned by ./index.js, so a deployment with an empty
-// list (the default template) boots with zero portal code or dependencies.
+// a portal directly. It only walks the list given to createHomeroom({ portals }), so a deployment
+// with an empty list (the default) boots with zero portal code or dependencies.
 //
 // Portal shape (every hook is optional except id and isEnabled):
 //   id                      short unique name
@@ -20,12 +20,26 @@
 //
 // Route hooks return a Response, or null/undefined to let core routing continue.
 
-import { portals } from "./index.js";
-
 const OVERWORLD_PIN = Object.freeze({ kind: "artifact", slug: "overworld", label: "Overworld", icon: "overworld" });
 
+let registered = [];
+
+/** Sets this deployment's portals. Called once at startup by createHomeroom(). */
+export function setPortals(portals) {
+  if (!Array.isArray(portals)) throw new TypeError("portals must be an array of portal objects");
+  const seen = new Set();
+  for (const p of portals) {
+    if (typeof p?.id !== "string" || !p.id || typeof p.isEnabled !== "function") {
+      throw new TypeError("every portal needs an id and an isEnabled(env) function");
+    }
+    if (seen.has(p.id)) throw new TypeError(`duplicate portal id: ${p.id}`);
+    seen.add(p.id);
+  }
+  registered = [...portals];
+}
+
 export function enabledPortals(env) {
-  return portals().filter((p) => {
+  return registered.filter((p) => {
     try {
       return Boolean(p?.isEnabled?.(env));
     } catch {

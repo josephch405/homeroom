@@ -5,6 +5,7 @@ import { navLinks } from "./navigation.js";
 import { PROJECT_SUMMARY_GUIDE, PROJECT_SUMMARY_LIMIT, SECONDARY_REPO_ROLES } from "../core/project_fields.js";
 import { buildMetaLoopDiagram } from "../core/loops.js";
 import { escapeHtml as esc } from "../security.js";
+import { VERSION } from "../version.js";
 import { FAVICON_LINK_TAG } from "./favicon.js";
 import { renderLoopCycleSvg, renderMetaLoopDiagramSvg } from "./loop_diagrams.js";
 import { DEFAULT_SITE } from "./site.js";
@@ -372,7 +373,7 @@ ${FAVICON_LINK_TAG}
   </header>
   ${body}
   <footer>
-    <span>HQ v0.5.3 · Cloudflare Zero Trust Access · fail-closed JWT + actor-tagged audit log</span>
+    <span>HQ v${VERSION} · Cloudflare Zero Trust Access · fail-closed JWT + actor-tagged audit log</span>
     <span>${esc(site.privateNotice)}</span>
   </footer>
 </div>
