@@ -7,6 +7,7 @@
 // OAuth 2.1 (/mcp, /authorize, /oauth/*, /.well-known/*) wraps this handler in src/worker.js
 // so this module stays 100% pure Web APIs (runnable directly in Node 24 unit tests).
 
+import { countNavigation, navigationUsage } from "./core/navigation.js";
 import { handleApiRequest } from "./api.js";
 import { getArtifactData, getArtifactHtml, getArtifactMeta, listArtifacts } from "./artifacts.js";
 import { requireAccessUser } from "./auth.js";
@@ -39,6 +40,7 @@ import {
   renderProjectsPage,
   renderRulesPage,
   renderTasksPage,
+  renderUsagePage,
 } from "./ui/hq_pages.js";
 import { renderHubPage } from "./ui/hub.js";
 import { formatProjectTaskGlance, injectHqHomeChrome, pickIconMeta, resolvePinnedShortcuts } from "./ui/pins.js";
@@ -233,7 +235,7 @@ export function createHqHandler(deps = {}) {
     }
 
     // ── HQ Dashboard Pages (backed by D1) ────────────────────────────────────
-    if (pathname === "/projects" || pathname.startsWith("/projects/") || ["/memory", "/context", "/loops", "/inbox", "/rules", "/tasks", "/audit", "/clients"].includes(pathname)) {
+    if (pathname === "/projects" || pathname.startsWith("/projects/") || ["/memory", "/context", "/loops", "/inbox", "/rules", "/tasks", "/audit", "/clients", "/usage"].includes(pathname)) {
       if (request.method !== "GET") return textResponse("Method not allowed", 405, { Allow: "GET" });
       if (!env?.DB) return textResponse("HQ D1 database binding (DB) is not configured", 503);
       const svc = hqService();
@@ -365,12 +367,55 @@ export function createHqHandler(deps = {}) {
           );
         }
         if (pathname === "/tasks") {
-          const tasks = await svc.listTasks({
-            status: url.searchParams.get("status") || "all",
-            include_snoozed: true,
-            limit: 100,
-          });
-          return htmlResponse(renderTasksPage({ site, email: auth.principal.email, tasks }), 200, CSP_HQ_APP);
+          const statusParam = (url.searchParams.get("status") || "").toLowerCase();
+          const viewParam = (url.searchParams.get("view") || "").toLowerCase();
+          const initialView =
+            viewParam ||
+            (statusParam === "done" || statusParam === "cancelled"
+              ? "done"
+              : statusParam === "waiting"
+                ? "waiting"
+                : statusParam === "open" || statusParam === "active"
+                  ? "active"
+                  : "");
+          const [tasks, projects, brief] = await Promise.all([
+            svc.listTasks({
+              status: "all",
+              include_snoozed: true,
+              limit: 100,
+            }),
+            svc.listProjects().catch(() => []),
+            svc.getBrief({ limit: 1 }).catch(() => null),
+          ]);
+          const ls = brief?.loops_summary;
+          const loopsAttentionCount =
+            ls?.attention_count ??
+            (ls
+              ? Number(ls.failing_count || 0) +
+                Number(ls.stale_count || 0) +
+                Number(ls.unreported_count || 0) +
+                Number(ls.due_for_review_count || 0) +
+                Number(ls.past_end_count || 0)
+              : 0);
+          return htmlResponse(
+            renderTasksPage({
+              site,
+              email: auth.principal.email,
+              tasks,
+              projects,
+              loopsAttentionCount,
+              nowIso: new Date(now()).toISOString(),
+              initialView,
+              initialProject: url.searchParams.get("project") || "",
+              initialQuery: url.searchParams.get("q") || "",
+            }),
+            200,
+            CSP_HQ_APP,
+          );
+        }
+        if (pathname === "/usage") {
+          const usage = await navigationUsage(env.DB, now());
+          return htmlResponse(renderUsagePage({ site, email: auth.principal.email, usage }), 200, CSP_HQ_APP);
         }
         if (pathname === "/audit") {
           const entries = await svc.listAudit({ limit: 60 });
@@ -442,6 +487,10 @@ export function createHqHandler(deps = {}) {
       const svc = hqService();
       try {
         switch (pathname) {
+          case "/ui/api/navigation":
+            return await countNavigation(env.DB, body.section, now())
+              ? jsonResponse({ ok: true })
+              : jsonResponse({ error: "invalid_section" }, 400);
           case "/ui/api/projects":
             return jsonResponse(await svc.upsertProject(body, humanCtx));
           case "/ui/api/context":
@@ -595,6 +644,7 @@ export function createHqHandler(deps = {}) {
             preview_url: previewBySlug.get(a.slug) || null,
             sparkline_svg: tile?.sparklineSvg || "",
             ...(tile?.label ? { short_label: tile.label } : {}),
+            ...(tile?.updatedLabel ? { updated_label: tile.updatedLabel } : {}),
           };
         });
 

@@ -1,3 +1,4 @@
+import { navLinks } from "./navigation.js";
 // Authenticated landing page (/).
 // The HQ Command Center: pinned glance widgets, board, tasks, memory, projects, audit, clients.
 
@@ -95,13 +96,13 @@ export function renderHubPage({
       : "";
 
   const loopsSum = brief?.loops_summary || null;
-  const loopsAttentionCount = loopsSum
+  const loopsAttentionCount = loopsSum?.attention_count ?? (loopsSum
     ? Number(loopsSum.failing_count || 0) +
       Number(loopsSum.stale_count || 0) +
       Number(loopsSum.unreported_count || 0) +
       Number(loopsSum.due_for_review_count || 0) +
       Number(loopsSum.past_end_count || 0)
-    : 0;
+    : 0);
   const loopsAlertBanner =
     loopsAttentionCount > 0
       ? `
@@ -114,6 +115,7 @@ export function renderHubPage({
           loopsSum.stale_count ? `${loopsSum.stale_count} stale` : "",
           loopsSum.unreported_count ? `${loopsSum.unreported_count} never reported` : "",
           loopsSum.due_for_review_count ? `${loopsSum.due_for_review_count} due for review` : "",
+          loopsSum.coverage_count ? `${loopsSum.coverage_count} with overdue reports` : "",
           loopsSum.past_end_count ? `${loopsSum.past_end_count} past sunset` : "",
         ].filter(Boolean).join(" · ")}</strong>
         ${loopsSum.attention_ids?.length ? `<span class="meta"> (${esc(loopsSum.attention_ids.slice(0, 3).join(", "))})</span>` : ""}
@@ -123,13 +125,10 @@ export function renderHubPage({
   </section>`
       : "";
 
+  const urgent = brief?.inbox.filter(m => m.priority === "urgent") ?? [];
   const hqSection = brief
     ? `
   <section class="stats">
-    <a class="stat" href="/inbox">
-      <div class="kicker">Open Board</div>
-      <div class="num">${brief.inbox.length}</div>
-    </a>
     <a class="stat" href="/tasks">
       <div class="kicker">Upcoming Tasks</div>
       <div class="num">${brief.upcoming_tasks.length}</div>
@@ -147,19 +146,10 @@ export function renderHubPage({
   ${loopsAlertBanner}
   ${claimsBanner}
   <section class="grid">
-    <div class="panel">
-      <div class="panel-head"><span class="kicker">Agent Board</span><a href="/inbox">Open board →</a></div>
-      ${
-        brief.inbox.length
-          ? brief.inbox
-              .slice(0, 4)
-              .map(
-                (m) => `<div class="item"><span class="pill ${m.priority === "urgent" ? "warn" : ""}">${esc(m.kind)}</span> <strong>${esc(m.subject)}</strong> <span class="meta">${esc(m.sender_actor)} → ${esc(m.recipient)}</span></div>`,
-              )
-              .join("")
-          : `<p class="muted">Board is clear.</p>`
-      }
-    </div>
+    ${urgent.length ? `<div class="panel">
+      <div class="panel-head"><span class="kicker">Urgent messages</span><a href="/inbox">Open board →</a></div>
+      ${urgent.map(m => `<div class="item"><strong>${esc(m.subject)}</strong> <span class="meta">${esc(m.sender_actor)}</span></div>`).join("")}
+    </div>` : ""}
     <div class="panel">
       <div class="panel-head"><span class="kicker">Upcoming Deadlines</span><a href="/tasks">All tasks →</a></div>
       ${
@@ -323,16 +313,7 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; font-size: 12px; 
 <div class="wrap">
   <header>
     <a class="brand" href="/">${esc(site.title)}</a>
-    <nav class="top">
-      <a href="/" class="active">Overview</a>
-      <a href="/projects">Projects</a>
-      <a href="/memory">Memory</a>
-      <a href="/tasks">Work</a>
-      <a href="/inbox">Board</a>
-      <a href="/artifacts">Artifacts</a>
-      <span class="nav-sep" aria-hidden="true"></span>
-      <a href="/audit" class="gear" title="Admin: Audit &amp; Clients" aria-label="Admin (Audit &amp; Clients)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></a>
-    </nav>
+    ${navLinks("/")}
     <div class="meta">${esc(email)}</div>
   </header>
   ${dockSection}

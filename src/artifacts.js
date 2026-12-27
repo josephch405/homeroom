@@ -146,9 +146,19 @@ export async function listArtifacts(env) {
   const indexMap = await readIndexMap(kv);
   const items = Object.values(indexMap).filter((item) => item && typeof item === "object" && typeof item.slug === "string");
 
-  // Portal snapshots written straight to KV (never published through the store) still list as artifacts.
+  // Portal snapshots written straight to KV (or updated directly in KV) stay in sync with the artifact list.
   for (const native of portalArtifacts(env)) {
-    if (indexMap[native.slug] || typeof native.legacyMeta !== "function") continue;
+    if (indexMap[native.slug]) {
+      if (typeof native.reconcileMeta === "function") {
+        const idx = items.findIndex((item) => item.slug === native.slug);
+        if (idx >= 0) {
+          const reconciled = await native.reconcileMeta(items[idx], kv);
+          if (reconciled) items[idx] = reconciled;
+        }
+      }
+      continue;
+    }
+    if (typeof native.legacyMeta !== "function") continue;
     const legacy = await native.legacyMeta(kv);
     if (legacy) items.push(legacy);
   }
@@ -161,8 +171,14 @@ export async function getArtifactMeta(env, rawSlug) {
   const slug = cleanArtifactSlug(rawSlug);
   const kv = requireKv(env);
   const meta = parseJsonObject(await kv.get(artifactMetaKey(slug)));
-  if (meta) return meta;
   const native = portalArtifact(env, slug);
+  if (meta) {
+    if (typeof native?.reconcileMeta === "function") {
+      const reconciled = await native.reconcileMeta(meta, kv);
+      if (reconciled) return reconciled;
+    }
+    return meta;
+  }
   if (typeof native?.legacyMeta === "function") {
     const legacy = await native.legacyMeta(kv);
     if (legacy) return legacy;

@@ -6,6 +6,8 @@
 // Read it through the views: `memory_notes` (memories + rules) or `project_context` (context, shaped like
 // the old context_items table). Query the table directly only to write, or when both kinds are wanted.
 
+import { coverage } from "./coverage.js";
+import { PROJECT_SUMMARY_GUIDE, PROJECT_SUMMARY_LIMIT, SECONDARY_REPO_ROLES } from "./project_fields.js";
 import { newId, randomToken, sha256Hex } from "../security.js";
 import {
   cleanUpperEnum,
@@ -164,6 +166,7 @@ function hydrateProject(row) {
     status: row.status,
     channel: row.channel,
     repo_slug: row.repo_slug,
+    ...(row.repo_count != null ? { repo_count: row.repo_count } : {}),
     repo_default_branch: row.repo_default_branch,
     local_paths: safeParseJson(row.local_paths_json, {}),
     source_of_truth: row.source_of_truth,
@@ -187,14 +190,14 @@ function shaMatches(a, b) {
 // outlive commits, so for them revision_sha is provenance and fresh_until is the only expiry.
 const REVISION_BOUND_KINDS = new Set(["handoff", "pointer"]);
 
-function contextStaleReason(row, projectSha, nowIso) {
-  if (REVISION_BOUND_KINDS.has(row.kind) && !shaMatches(row.revision_sha, projectSha)) return "revision_mismatch";
+function contextStaleReason(row, nowIso) {
+  if (REVISION_BOUND_KINDS.has(row.kind) && !shaMatches(row.revision_sha, row.repo_head)) return "revision_mismatch";
   return row.fresh_until && row.fresh_until < nowIso ? "expired" : null;
 }
 
-function hydrateContext(row, projectSha, nowIso) {
+function hydrateContext(row, nowIso) {
   if (!row) return null;
-  const staleReason = row.lifecycle === "active" ? contextStaleReason(row, projectSha, nowIso) : null;
+  const staleReason = row.lifecycle === "active" ? contextStaleReason(row, nowIso) : null;
   return {
     id: row.id,
     project_slug: row.project_slug,
@@ -203,6 +206,7 @@ function hydrateContext(row, projectSha, nowIso) {
     compact_summary: row.compact_summary,
     body: row.body,
     source: row.source,
+    repo_slug: row.repo_slug,
     revision_sha: row.revision_sha,
     fresh_until: row.fresh_until,
     lifecycle: row.lifecycle,
@@ -625,12 +629,8 @@ export function createHqService(
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const lim = clampLimit(limit, 100, 200);
-    const [ctxRes, projRes] = await Promise.all([
-      db.prepare(`SELECT * FROM project_context ${where} ORDER BY updated_at DESC LIMIT ?${binds.length + 1}`).bind(...binds, lim).all(),
-      db.prepare("SELECT slug, last_known_sha FROM projects").all(),
-    ]);
-    const shaBySlug = new Map((projRes.results ?? []).map((p) => [p.slug, p.last_known_sha || ""]));
-    let items = (ctxRes.results ?? []).map((r) => hydrateContext(r, r.project_slug ? shaBySlug.get(r.project_slug) || "" : "", nowIso));
+    const ctxRes = await db.prepare(`SELECT * FROM repo_context ${where} ORDER BY updated_at DESC LIMIT ?${binds.length + 1}`).bind(...binds, lim).all();
+    let items = (ctxRes.results ?? []).map((r) => hydrateContext(r, nowIso));
     if (stale_only) {
       items = items.filter((item) => item.is_stale);
     }
@@ -640,9 +640,10 @@ export function createHqService(
   // ── Projects ───────────────────────────────────────────────────────────────
 
   async function listProjects({ status } = {}) {
+    const select = "SELECT *, (SELECT count(*) FROM project_repos WHERE project_slug = projects.slug) AS repo_count FROM projects";
     const query = status
-      ? db.prepare("SELECT * FROM projects WHERE status = ?1 ORDER BY updated_at DESC").bind(cleanEnum(status, PROJECT_STATUSES, "status"))
-      : db.prepare("SELECT * FROM projects ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, updated_at DESC");
+      ? db.prepare(select + " WHERE status = ?1 ORDER BY updated_at DESC").bind(cleanEnum(status, PROJECT_STATUSES, "status"))
+      : db.prepare(select + " ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, updated_at DESC");
     const res = await query.all();
     return (res.results ?? []).map(hydrateProject);
   }
@@ -654,10 +655,10 @@ export function createHqService(
 
     const nowIso = now();
     const ctxQuery = includeArchived
-      ? db.prepare("SELECT * FROM project_context WHERE project_slug = ?1 ORDER BY updated_at DESC").bind(slug)
-      : db.prepare("SELECT * FROM project_context WHERE project_slug = ?1 AND lifecycle = 'active' ORDER BY updated_at DESC").bind(slug);
+      ? db.prepare("SELECT * FROM repo_context WHERE project_slug = ?1 ORDER BY updated_at DESC").bind(slug)
+      : db.prepare("SELECT * FROM repo_context WHERE project_slug = ?1 AND lifecycle = 'active' ORDER BY updated_at DESC").bind(slug);
 
-    const [ctxRes, envRes, credRes, taskRes, msgRes, projectClaims] = await Promise.all([
+    const [ctxRes, envRes, credRes, taskRes, msgRes, projectClaims, repoRes] = await Promise.all([
       ctxQuery.all(),
       db.prepare("SELECT * FROM env_manifests WHERE project_slug = ?1 ORDER BY host ASC").bind(slug).all(),
       db.prepare(
@@ -672,6 +673,7 @@ export function createHqService(
       ).bind(slug).all(),
       db.prepare("SELECT * FROM messages WHERE project_slug = ?1 ORDER BY created_at DESC LIMIT 20").bind(slug).all(),
       listClaims({ status: "active", project_slug: slug, limit: 50 }),
+      db.prepare("SELECT * FROM project_repos WHERE project_slug = ?1 ORDER BY repo_slug = ?2 DESC, repo_slug").bind(slug, projectRow.repo_slug).all(),
     ]);
 
     const claimByTarget = new Map(projectClaims.map((c) => [`${c.target_type}:${c.target_id}`, c]));
@@ -680,9 +682,13 @@ export function createHqService(
 
     return {
       project: hydrateProject(projectRow),
+      repos: repoRes.results.map(({ local_paths_json, ...r }) => ({
+        ...r, local_paths: safeParseJson(local_paths_json, {}),
+        role: r.repo_slug.toLowerCase() === projectRow.repo_slug.toLowerCase() ? "primary" : r.role,
+      })),
       active_claims: projectClaims,
       context_items: (ctxRes.results ?? []).map((r) => ({
-        ...hydrateContext(r, projectRow.last_known_sha, nowIso),
+        ...hydrateContext(r, nowIso),
         active_claim: compactClaim(claimByTarget.get(`context:${r.id}`)),
       })),
       env_manifests: (envRes.results ?? []).map(hydrateEnv),
@@ -692,55 +698,33 @@ export function createHqService(
     };
   }
 
-  async function upsertProject(input, ctx) {
-    assertSafePayload(input, "$");
-    const slug = cleanSlug(input.slug, "slug", true);
-    const existing = await db.prepare("SELECT * FROM projects WHERE slug = ?1").bind(slug).first();
-    const ts = now();
-    const actor = cleanActor(ctx.actor);
+  function cleanRepoSlug(value, allowEmpty = false) {
+    const repo = cleanString(value, 160, "repo_slug", !allowEmpty);
+    if (!repo) return "";
+    if (!/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo) || /\/\.{1,2}$/.test(repo))
+      throw new HqValidationError("invalid_input", "Use owner/repository", 400);
+    return repo;
+  }
 
-    const name = cleanString(input.name ?? existing?.name, 120, "name", true);
-    const summary = cleanString(input.summary ?? existing?.summary ?? "", 2000, "summary", false);
-    const status = cleanEnum(input.status ?? existing?.status ?? "active", PROJECT_STATUSES, "status");
-    const channel = cleanString(input.channel ?? existing?.channel ?? "", 80, "channel", false);
-    const repo_slug = cleanString(input.repo_slug ?? existing?.repo_slug ?? "", 160, "repo_slug", false);
-    const repo_default_branch = cleanString(input.repo_default_branch ?? existing?.repo_default_branch ?? "main", 80, "repo_default_branch", false);
-    const localPaths =
-      input.local_paths !== undefined
-        ? input.local_paths
-        : existing
-          ? safeParseJson(existing.local_paths_json, {})
-          : {};
-    if (!localPaths || typeof localPaths !== "object" || Array.isArray(localPaths)) {
-      throw new HqValidationError("invalid_input", "local_paths must be an object map", 400);
+  function repoMetadata(input, previous, ts) {
+    const paths = input.local_paths;
+    if (paths !== undefined && (!paths || typeof paths !== "object" || Array.isArray(paths) ||
+        Object.values(paths).some(v => typeof v !== "string"))) {
+      throw new HqValidationError("invalid_input", "local_paths must map hosts to paths", 400);
     }
-    const source_of_truth = cleanString(input.source_of_truth ?? existing?.source_of_truth ?? "", 300, "source_of_truth", false);
-    const last_known_sha = input.last_known_sha !== undefined ? cleanSha(input.last_known_sha) : existing?.last_known_sha ?? "";
-    const sha_checked_at =
-      input.last_known_sha !== undefined && input.last_known_sha
-        ? ts
-        : existing?.sha_checked_at ?? null;
-    const owner_client = cleanString(input.owner_client ?? existing?.owner_client ?? "", 80, "owner_client", false);
-
-    const nextRow = {
-      slug,
-      name,
-      summary,
-      status,
-      channel,
-      repo_slug,
-      repo_default_branch,
-      local_paths_json: JSON.stringify(localPaths),
-      source_of_truth,
-      last_known_sha,
-      sha_checked_at,
-      owner_client,
-      updated_by: actor,
-      created_at: existing?.created_at ?? ts,
-      updated_at: ts,
+    const sha = input.last_known_sha === undefined ? previous?.last_known_sha ?? "" : cleanSha(input.last_known_sha);
+    return {
+      repo_default_branch: input.repo_default_branch === undefined
+        ? previous?.repo_default_branch ?? "main"
+        : cleanString(input.repo_default_branch, 80, "repo_default_branch", true),
+      local_paths_json: paths === undefined ? previous?.local_paths_json ?? "{}" : JSON.stringify(paths),
+      last_known_sha: sha,
+      sha_checked_at: input.last_known_sha === undefined ? previous?.sha_checked_at ?? null : sha ? ts : null,
     };
+  }
 
-    const writeStmt = db
+  function projectStmt(row) {
+    return db
       .prepare(
         `INSERT INTO projects
            (slug, name, summary, status, channel, repo_slug, repo_default_branch, local_paths_json,
@@ -754,22 +738,95 @@ export function createHqService(
            owner_client=excluded.owner_client, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
       )
       .bind(
-        nextRow.slug,
-        nextRow.name,
-        nextRow.summary,
-        nextRow.status,
-        nextRow.channel,
-        nextRow.repo_slug,
-        nextRow.repo_default_branch,
-        nextRow.local_paths_json,
-        nextRow.source_of_truth,
-        nextRow.last_known_sha,
-        nextRow.sha_checked_at,
-        nextRow.owner_client,
-        nextRow.updated_by,
-        nextRow.created_at,
-        nextRow.updated_at,
+        row.slug, row.name, row.summary, row.status, row.channel,
+        row.repo_slug, row.repo_default_branch, row.local_paths_json,
+        row.source_of_truth, row.last_known_sha, row.sha_checked_at,
+        row.owner_client, row.updated_by, row.created_at, row.updated_at,
       );
+  }
+
+  function findRepo(slug, repo) {
+    return db.prepare("SELECT * FROM project_repos WHERE project_slug = ?1 AND repo_slug = ?2").bind(slug, repo).first();
+  }
+
+  function repoStmt(row, remove) {
+    if (remove) return db.prepare("DELETE FROM project_repos WHERE project_slug = ?1 AND repo_slug = ?2").bind(row.project_slug, row.repo_slug);
+    return db.prepare(`INSERT INTO project_repos
+      (project_slug, repo_slug, role, description, entrypoint, repo_default_branch, local_paths_json, last_known_sha, sha_checked_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+      ON CONFLICT(project_slug, repo_slug) DO UPDATE SET role=excluded.role, description=excluded.description,
+        entrypoint=excluded.entrypoint, repo_default_branch=excluded.repo_default_branch, local_paths_json=excluded.local_paths_json,
+        last_known_sha=excluded.last_known_sha, sha_checked_at=excluded.sha_checked_at`)
+      .bind(row.project_slug, row.repo_slug, row.role, row.description, row.entrypoint, row.repo_default_branch,
+        row.local_paths_json, row.last_known_sha, row.sha_checked_at);
+  }
+
+  async function editRepo(slug, input, ctx) {
+    const project = await ensureProjectExists(slug);
+    if (input.remove !== undefined && typeof input.remove !== "boolean")
+      throw new HqValidationError("invalid_input", "remove must be a boolean", 400);
+    const repo = cleanRepoSlug(input.repo_slug);
+    if (project.repo_slug.toLowerCase() === repo.toLowerCase())
+      throw new HqValidationError("invalid_input", "Use project fields to update the primary repository", 400);
+    const before = await findRepo(slug, repo);
+    const remove = input.remove === true;
+    if (remove && !before) throw new HqValidationError("not_found", "Repository is not linked", 404);
+    const ts = now();
+    const row = {
+      project_slug: slug, repo_slug: repo,
+      role: cleanEnum(input.role ?? before?.role, SECONDARY_REPO_ROLES, "role", "component"),
+      description: cleanString(input.description ?? before?.description, 240, "description"),
+      entrypoint: cleanString(input.entrypoint ?? before?.entrypoint, 300, "entrypoint"),
+      ...repoMetadata(input, before, ts),
+    };
+    const { auditId, stmt } = makeAuditStmt({
+      actor: cleanActor(ctx.actor), via: ctx.via, action: remove ? "unlink" : before ? "update" : "create",
+      entity_type: "project_repo", entity_id: slug, before, after: remove ? null : row, reason: input.reason ?? "", created_at: ts,
+    });
+    await db.batch([repoStmt(row, remove), stmt]);
+    return { project: hydrateProject(project), audit_id: auditId };
+  }
+
+  async function upsertProject(input, ctx) {
+    assertSafePayload(input, "$");
+    const slug = cleanSlug(input.slug, "slug", true);
+    if (input.link !== undefined) {
+      if (!input.link || Object.keys(input).some(k => !["slug", "link", "reason"].includes(k)))
+        throw new HqValidationError("invalid_input", "Edit one repository separately from project fields", 400);
+      return editRepo(slug, { ...input.link, reason: input.reason }, ctx);
+    }
+    const existing = await db.prepare("SELECT * FROM projects WHERE slug = ?1").bind(slug).first();
+    const ts = now();
+    const actor = cleanActor(ctx.actor);
+
+    const name = cleanString(input.name ?? existing?.name, 120, "name", true);
+    const summary = cleanString(input.summary ?? existing?.summary ?? "", 2000, "summary", false);
+    // Permit unrelated edits to older records without rewriting their descriptions.
+    if (summary !== existing?.summary && (summary.length > PROJECT_SUMMARY_LIMIT || /[\r\n]/.test(summary))) {
+      throw new HqValidationError("invalid_input", PROJECT_SUMMARY_GUIDE, 400);
+    }
+    const status = cleanEnum(input.status ?? existing?.status ?? "active", PROJECT_STATUSES, "status");
+    const channel = cleanString(input.channel ?? existing?.channel ?? "", 80, "channel", false);
+    const repo_slug = input.repo_slug == null ? existing?.repo_slug ?? "" : cleanRepoSlug(input.repo_slug, true);
+    const previous = existing && existing.repo_slug.toLowerCase() !== repo_slug.toLowerCase()
+      ? await findRepo(slug, repo_slug) : existing;
+    const source_of_truth = cleanString(input.source_of_truth ?? existing?.source_of_truth ?? "", 300, "source_of_truth", false);
+    const owner_client = cleanString(input.owner_client ?? existing?.owner_client ?? "", 80, "owner_client", false);
+
+    const nextRow = {
+      slug,
+      name,
+      summary,
+      status,
+      channel,
+      repo_slug,
+      ...repoMetadata(input, previous, ts),
+      source_of_truth,
+      owner_client,
+      updated_by: actor,
+      created_at: existing?.created_at ?? ts,
+      updated_at: ts,
+    };
 
     const { auditId, stmt: auditStmt } = makeAuditStmt({
       actor,
@@ -783,7 +840,7 @@ export function createHqService(
       created_at: ts,
     });
 
-    await db.batch([writeStmt, auditStmt]);
+    await db.batch([projectStmt(nextRow), auditStmt]);
     return { project: hydrateProject(nextRow), audit_id: auditId };
   }
 
@@ -800,17 +857,17 @@ export function createHqService(
            (id, key, category, title, content, salience, tags_json, source, confidence, expires_at,
             lifecycle, superseded_by, last_verified_at, created_by, updated_by, created_at, updated_at,
             path, approval_status, enforcement, priority, scope, overridable,
-            project_slug, context_kind, compact_summary, revision_sha, fresh_until)
+            project_slug, context_kind, compact_summary, revision_sha, fresh_until, context_repo)
          VALUES (?1, NULL, ?2, ?3, ?4, 'normal', ?5, ?6, 1.0, NULL,
                  ?7, ?8, ?9, ?10, ?11, ?12, ?9,
                  ?13, 'approved', 'informational', 100, ?14, 1,
-                 ?15, ?16, ?17, ?18, ?19)
+                 ?15, ?16, ?17, ?18, ?19, ?20)
          ON CONFLICT(id) DO UPDATE SET
            title=excluded.title, content=excluded.content, tags_json=excluded.tags_json, source=excluded.source,
            lifecycle=excluded.lifecycle,${restoreSupersededBy ? " superseded_by=excluded.superseded_by," : ""}
            last_verified_at=excluded.last_verified_at, updated_by=excluded.updated_by, updated_at=excluded.updated_at,
            path=excluded.path, scope=excluded.scope, project_slug=excluded.project_slug, context_kind=excluded.context_kind,
-           compact_summary=excluded.compact_summary, revision_sha=excluded.revision_sha, fresh_until=excluded.fresh_until
+           compact_summary=excluded.compact_summary, revision_sha=excluded.revision_sha, fresh_until=excluded.fresh_until, context_repo=excluded.context_repo
          WHERE memories.context_kind IS NOT NULL`,
       )
       .bind(
@@ -833,6 +890,7 @@ export function createHqService(
         row.compact_summary ?? "",
         row.revision_sha ?? "",
         row.fresh_until ?? null,
+        row.repo_slug ?? null,
       );
   }
 
@@ -841,10 +899,9 @@ export function createHqService(
     const ts = now();
     const actor = cleanActor(ctx.actor);
     const project_slug = input.project_slug ? cleanSlug(input.project_slug, "project_slug", false) : null;
-    const projectRow = project_slug ? await ensureProjectExists(project_slug) : null;
 
     const existing = input.id
-      ? await db.prepare("SELECT * FROM project_context WHERE id = ?1").bind(cleanString(input.id, 80, "id")).first()
+      ? await db.prepare("SELECT * FROM repo_context WHERE id = ?1").bind(cleanString(input.id, 80, "id")).first()
       : null;
     if (input.id && !existing) {
       throw new HqValidationError("not_found", `Context item "${input.id}" not found`, 404);
@@ -869,10 +926,18 @@ export function createHqService(
       false,
     );
     const source = cleanString(input.source ?? existing?.source ?? actor, 200, "source", false);
+    const scope = project_slug ?? existing?.project_slug ?? null;
+    const project = await ensureProjectExists(scope);
+    const sameProject = existing && scope === existing.project_slug;
+    const repo_slug = cleanString(input.repo_slug ?? (sameProject ? existing.repo_slug : project?.repo_slug), 160, "repo_slug");
+    const repo = repo_slug && scope ? await findRepo(scope, repo_slug) : null;
+    const unchanged = sameProject && repo_slug.toLowerCase() === existing.repo_slug.toLowerCase();
+    if (repo_slug && !repo && !unchanged) throw new HqValidationError("invalid_input", "Repository is not linked to this project", 400);
+    const head = !repo_slug && !project?.repo_slug ? project?.last_known_sha : repo?.last_known_sha;
     const revision_sha =
       input.revision_sha !== undefined
         ? cleanSha(input.revision_sha)
-        : existing?.revision_sha ?? projectRow?.last_known_sha ?? "";
+        : unchanged ? existing.revision_sha : head ?? "";
     const fresh_until =
       input.fresh_until !== undefined
         ? cleanString(input.fresh_until, 40, "fresh_until", false) || null
@@ -885,7 +950,8 @@ export function createHqService(
 
     const nextRow = {
       id,
-      project_slug: project_slug ?? existing?.project_slug ?? null,
+      project_slug: scope,
+      repo_slug,
       kind,
       title,
       compact_summary,
@@ -919,7 +985,7 @@ export function createHqService(
 
     if (input.supersedes_id) {
       const oldId = cleanString(input.supersedes_id, 80, "supersedes_id", true);
-      const oldRow = await db.prepare("SELECT * FROM project_context WHERE id = ?1").bind(oldId).first();
+      const oldRow = await db.prepare("SELECT * FROM repo_context WHERE id = ?1").bind(oldId).first();
       if (!oldRow) throw new HqValidationError("not_found", `supersedes_id "${oldId}" not found`, 404);
       const oldAfter = { ...oldRow, lifecycle: "superseded", superseded_by: id, updated_by: actor, updated_at: ts };
       stmts.push(
@@ -945,7 +1011,7 @@ export function createHqService(
     }
 
     await db.batch(stmts);
-    return { context_item: hydrateContext(nextRow, projectRow?.last_known_sha ?? "", ts), audit_id: auditId };
+    return { context_item: hydrateContext({ ...nextRow, repo_head: head }, ts), audit_id: auditId };
   }
 
   // ── Standing Rules & Preferences (Unified Filtered View over `memories`) ──
@@ -2989,6 +3055,25 @@ export function createHqService(
 
   // ── Loop Primitives (loops.v1) ─────────────────────────────────────────────
 
+  // One bounded history per loop (recordLoopRun retains 50). A global
+  // LIMIT lets busy schedules hide the history of low-frequency jobs.
+  async function loopHistory(rows, full = false) {
+    const byId = new Map();
+    const columns = full ? "*" : "loop_id, started_at, finished_at, result";
+    for (let i = 0; i < rows.length; i += 80) {
+      const ids = rows.slice(i,i+80).map(row => row.id);
+      const res = await db.prepare(
+        `SELECT ${columns} FROM loop_runs WHERE loop_id IN (${ids.map(() => "?").join(",")})
+         ORDER BY finished_at DESC, rowid DESC`
+      ).bind(...ids).all();
+      for (const r of res.results ?? []) {
+        if (!byId.has(r.loop_id)) byId.set(r.loop_id, []);
+        byId.get(r.loop_id).push(r);
+      }
+    }
+    return byId;
+  }
+
   async function listLoops({ project_slug, status = "active", stale_only = false, include_runs = false, limit = 100 } = {}) {
     const nowIso = now();
     const clauses = [];
@@ -3020,25 +3105,16 @@ export function createHqService(
       .all();
 
     let rows = res.results ?? [];
-    let runsByLoop = null;
-    if (include_runs && rows.length > 0) {
-      runsByLoop = new Map();
-      const runsRes = await db
-        .prepare("SELECT * FROM loop_runs ORDER BY finished_at DESC, rowid DESC LIMIT 250")
-        .all();
-      for (const rr of runsRes.results ?? []) {
-        const arr = runsByLoop.get(rr.loop_id) ?? [];
-        if (arr.length < 5) {
-          arr.push(hydrateLoopRun(rr));
-          runsByLoop.set(rr.loop_id, arr);
-        }
-      }
-    }
-
-    let hydrated = rows.map((r) => hydrateLoop(r, nowIso, include_runs ? runsByLoop?.get(r.id) ?? [] : null));
+    const history = await loopHistory(rows, include_runs);
+    let hydrated = rows.map(r => {
+      const runs = history.get(r.id) ?? [];
+      const loop = hydrateLoop(r, nowIso, include_runs ? runs.slice(0,5).map(hydrateLoopRun) : null);
+      loop.coverage = coverage(loop, runs, nowIso);
+      return loop;
+    });
     if (stale_only || st === "ATTENTION") {
       hydrated = hydrated.filter(
-        (l) => l.health.is_stale || l.health.is_failing || l.health.is_unreported || l.lifecycle.due_for_review || l.lifecycle.past_end,
+        (l) => l.coverage?.overdue || l.health.is_stale || l.health.is_failing || l.health.is_unreported || l.lifecycle.due_for_review || l.lifecycle.past_end,
       );
     }
     return hydrated;
@@ -3051,9 +3127,13 @@ export function createHqService(
     const lim = clampLimit(runsLimit, 20, 50);
     const runsRes = await db
       .prepare("SELECT * FROM loop_runs WHERE loop_id = ?1 ORDER BY finished_at DESC, rowid DESC LIMIT ?2")
-      .bind(id, lim)
+      .bind(id, 50)
       .all();
-    return hydrateLoop(row, now(), (runsRes.results ?? []).map(hydrateLoopRun));
+    const ts = now();
+    const history = runsRes.results ?? [];
+    const loop = hydrateLoop(row, ts, history.slice(0,lim).map(hydrateLoopRun));
+    loop.coverage = coverage(loop, history, ts);
+    return loop;
   }
 
   async function upsertLoop(input, ctx) {
@@ -3171,25 +3251,34 @@ export function createHqService(
       created_at: ts,
     };
 
+    // External observations may be delivered twice or out of order. Check inside
+    // the D1 batch so a concurrent pause, failure or newer report wins.
+    const probe = ctx.onlyNewerProbe;
+    const guard = probe ? ` FROM loops WHERE id = ?2 AND status = 'ACTIVE'
+      AND json_extract(probe_json, '$.kind') = ?11
+      AND (last_run_at IS NULL OR julianday(last_run_at) < julianday(?4))
+      AND (last_ok_at IS NULL OR julianday(last_ok_at) < julianday(?4))` : "";
     const insertRunStmt = db
       .prepare(
         `INSERT INTO loop_runs
            (id, loop_id, started_at, finished_at, result, summary, outputs_json, run_ref, recorded_by, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10${guard}`,
       )
       .bind(
         runRow.id, runRow.loop_id, runRow.started_at, runRow.finished_at, runRow.result,
-        runRow.summary, runRow.outputs_json, runRow.run_ref, runRow.recorded_by, runRow.created_at,
+        runRow.summary, runRow.outputs_json, runRow.run_ref, runRow.recorded_by, runRow.created_at, ...(probe ? [probe] : []),
       );
 
+    // Store late reports for coverage, but only advance health in completion order.
     const updateLoopStmt = db
       .prepare(
         `UPDATE loops
          SET last_run_at = ?1, last_ok_at = ?2, last_result = ?3, last_summary = ?4,
              consecutive_failures = ?5, updated_by = ?6, updated_at = ?7
-         WHERE id = ?8`,
+         WHERE id = ?8 AND EXISTS (SELECT 1 FROM loop_runs WHERE id = ?9)
+           AND (last_run_at IS NULL OR julianday(last_run_at) <= julianday(?1))`,
       )
-      .bind(finishedAt, nextLastOk, result, summary, nextConsecFail, actor, ts, loopId);
+      .bind(finishedAt, nextLastOk, result, summary, nextConsecFail, actor, ts, loopId, runId);
 
     // Keep loop_runs bounded to the latest 50 runs per loop.
     const pruneStmt = db
@@ -3202,9 +3291,10 @@ export function createHqService(
       )
       .bind(loopId);
 
-    await db.batch([insertRunStmt, updateLoopStmt, pruneStmt]);
+    const [inserted, updated] = await db.batch([insertRunStmt, updateLoopStmt, pruneStmt]);
+    if (probe && !inserted.meta.changes) return null;
 
-    const updatedLoop = {
+    const updatedLoop = updated.meta.changes ? {
       ...loop,
       last_run_at: finishedAt,
       last_ok_at: nextLastOk,
@@ -3213,7 +3303,7 @@ export function createHqService(
       consecutive_failures: nextConsecFail,
       updated_by: actor,
       updated_at: ts,
-    };
+    } : await db.prepare("SELECT * FROM loops WHERE id = ?1").bind(loopId).first();
     return { run: hydrateLoopRun(runRow), loop: hydrateLoop(updatedLoop, ts) };
   }
 
@@ -3259,6 +3349,8 @@ export function createHqService(
       let unreported_count = 0;
       let never_reported_count = 0;
       let alerts_unrouted_count = 0;
+      const history = await loopHistory(rows);
+      let coverage_count = 0;
       const attention_ids = [];
       const unreported_ids = [];
       for (const r of rows) {
@@ -3271,11 +3363,16 @@ export function createHqService(
         if (h.is_unreported) unreported_count += 1;
         if (!r.last_run_at) never_reported_count += 1;
         if (loopAlertsUnrouted(r)) alerts_unrouted_count += 1;
+        const c = coverage(hydrateLoop(r, nowIso), history.get(r.id) ?? [], nowIso);
+        const gap = c?.overdue;
+        if (gap) coverage_count++;
         if (h.is_failing || h.is_stale || h.due_for_review || h.past_end) attention_ids.push(r.id);
-        else if (h.is_unreported) unreported_ids.push(r.id);
+        else if (h.is_unreported || gap) unreported_ids.push(r.id);
       }
       return {
         active_count: rows.length,
+        ...(coverage_count ? { coverage_count } : {}),
+        attention_count: attention_ids.length + unreported_ids.length,
         stale_count,
         failing_count,
         due_for_review_count,
@@ -3310,8 +3407,8 @@ export function createHqService(
     const nowIso = now();
 
     const [projRes, ctxRes, ruleRes, msgRes, taskRes, memories, loopRes] = await Promise.all([
-      db.prepare("SELECT * FROM projects WHERE slug LIKE ?1 OR name LIKE ?1 OR summary LIKE ?1 OR repo_slug LIKE ?1 LIMIT ?2").bind(pat, lim).all(),
-      db.prepare("SELECT * FROM project_context WHERE lifecycle = 'active' AND (title LIKE ?1 OR compact_summary LIKE ?1 OR body LIKE ?1 OR tags_json LIKE ?1) ORDER BY updated_at DESC LIMIT ?2").bind(pat, lim).all(),
+      db.prepare("SELECT * FROM projects WHERE slug LIKE ?1 OR name LIKE ?1 OR summary LIKE ?1 OR slug IN (SELECT project_slug FROM project_repos WHERE repo_slug LIKE ?1 OR description LIKE ?1) LIMIT ?2").bind(pat, lim).all(),
+      db.prepare("SELECT * FROM repo_context WHERE lifecycle = 'active' AND (title LIKE ?1 OR compact_summary LIKE ?1 OR body LIKE ?1 OR tags_json LIKE ?1) ORDER BY updated_at DESC LIMIT ?2").bind(pat, lim).all(),
       db
         .prepare(
           `SELECT * FROM memory_notes
@@ -3339,7 +3436,7 @@ export function createHqService(
       query: q,
       memories,
       projects: (projRes.results ?? []).map(hydrateProject),
-      context_items: (ctxRes.results ?? []).map((r) => hydrateContext(r, "", nowIso)),
+      context_items: (ctxRes.results ?? []).map((r) => hydrateContext(r, nowIso)),
       profile_rules: (ruleRes.results ?? []).map((r) => hydrateMemoryAsRule(r, nowIso)),
       messages: msgRes.results ?? [],
       tasks: taskRes.results ?? [],
@@ -3362,7 +3459,7 @@ export function createHqService(
         .bind(nowIso)
         .all(),
       listProjects({ status: "active" }),
-      db.prepare("SELECT id, project_slug, kind, revision_sha, fresh_until, lifecycle FROM project_context WHERE lifecycle = 'active'").all(),
+      db.prepare("SELECT id, project_slug, kind, revision_sha, repo_head, fresh_until, lifecycle FROM repo_context WHERE lifecycle = 'active'").all(),
       listMessages({ recipient: recipient || undefined, state: "active", limit: effLimit }),
       listTasks({ status: "active", include_snoozed: false, limit: effLimit }),
       db
@@ -3387,12 +3484,10 @@ export function createHqService(
     ]);
 
     const activeMemRows = allActiveMemRes.results ?? [];
-    const shaBySlug = new Map(projects.map((p) => [p.slug, p.last_known_sha]));
     const staleCountBySlug = new Map();
     let totalStale = 0;
     for (const c of activeCtxRes.results ?? []) {
-      const pSha = c.project_slug ? shaBySlug.get(c.project_slug) : "";
-      const stale = Boolean(contextStaleReason(c, pSha, nowIso));
+      const stale = Boolean(contextStaleReason(c, nowIso));
       if (stale) {
         totalStale += 1;
         if (c.project_slug) staleCountBySlug.set(c.project_slug, (staleCountBySlug.get(c.project_slug) ?? 0) + 1);
@@ -3456,6 +3551,7 @@ export function createHqService(
           slug: p.slug,
           name: p.name,
           ...(p.summary ? { summary: compactBriefSummary(p.summary, 100) } : {}),
+          ...(p.repo_count > (p.repo_slug ? 1 : 0) ? { repo_count: p.repo_count } : {}),
           ...(p.repo_slug ? { repo_slug: p.repo_slug } : {}),
           ...(compactTruth ? { source_of_truth: compactTruth } : {}),
           ...(p.last_known_sha ? { last_known_sha: p.last_known_sha } : {}),
@@ -3509,8 +3605,8 @@ export function createHqService(
       listProjects({ status: "active" }),
       db
         .prepare(
-          `SELECT id, project_slug, kind, title, tags_json, revision_sha, fresh_until, lifecycle, updated_at
-           FROM project_context
+          `SELECT id, project_slug, kind, title, tags_json, revision_sha, repo_head, fresh_until, lifecycle, updated_at
+           FROM repo_context
            WHERE lifecycle = 'active'
            ORDER BY updated_at DESC`,
         )
@@ -3528,7 +3624,6 @@ export function createHqService(
       listClaims({ status: "active", limit: 100 }),
     ]);
 
-    const shaBySlug = new Map(projects.map((p) => [p.slug, p.last_known_sha]));
     const ctxCount = new Map();
     const staleCount = new Map();
     const notesBySlug = new Map();
@@ -3536,8 +3631,7 @@ export function createHqService(
     for (const c of activeCtxRes.results ?? []) {
       if (!c.project_slug) continue;
       ctxCount.set(c.project_slug, (ctxCount.get(c.project_slug) ?? 0) + 1);
-      const pSha = shaBySlug.get(c.project_slug) || "";
-      const stale = Boolean(contextStaleReason(c, pSha, nowIso));
+      const stale = Boolean(contextStaleReason(c, nowIso));
       if (stale) staleCount.set(c.project_slug, (staleCount.get(c.project_slug) ?? 0) + 1);
       if (c.updated_at && c.updated_at > (latestUpdate.get(c.project_slug) ?? "")) {
         latestUpdate.set(c.project_slug, c.updated_at);
@@ -3800,6 +3894,13 @@ export function createHqService(
 
     const buildRestoreStmt = async () => {
       switch (entry.entity_type) {
+        case "project_repo": {
+          const row = before ?? JSON.parse(entry.after_json);
+          const project = await ensureProjectExists(row.project_slug);
+          if (project.repo_slug.toLowerCase() === row.repo_slug.toLowerCase())
+            throw new HqValidationError("conflict", "Cannot revert a link while it is primary", 409);
+          return { current: await findRepo(row.project_slug, row.repo_slug), after: before, stmt: repoStmt(row, !before) };
+        }
         case "project": {
           const cur = await db.prepare("SELECT * FROM projects WHERE slug = ?1").bind(entry.entity_id).first();
           if (!before) {
@@ -3812,29 +3913,11 @@ export function createHqService(
           return {
             current: cur,
             after: before,
-            stmt: db
-              .prepare(
-                `INSERT INTO projects
-                   (slug, name, summary, status, channel, repo_slug, repo_default_branch, local_paths_json,
-                    source_of_truth, last_known_sha, sha_checked_at, owner_client, updated_by, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
-                 ON CONFLICT(slug) DO UPDATE SET
-                   name=excluded.name, summary=excluded.summary, status=excluded.status, channel=excluded.channel,
-                   repo_slug=excluded.repo_slug, repo_default_branch=excluded.repo_default_branch,
-                   local_paths_json=excluded.local_paths_json, source_of_truth=excluded.source_of_truth,
-                   last_known_sha=excluded.last_known_sha, sha_checked_at=excluded.sha_checked_at,
-                   owner_client=excluded.owner_client, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
-              )
-              .bind(
-                before.slug, before.name, before.summary, before.status, before.channel,
-                before.repo_slug, before.repo_default_branch, before.local_paths_json,
-                before.source_of_truth, before.last_known_sha, before.sha_checked_at,
-                before.owner_client, before.updated_by, before.created_at, before.updated_at,
-              ),
+            stmt: projectStmt(before),
           };
         }
         case "context_item": {
-          const cur = await db.prepare("SELECT * FROM project_context WHERE id = ?1").bind(entry.entity_id).first();
+          const cur = await db.prepare("SELECT * FROM repo_context WHERE id = ?1").bind(entry.entity_id).first();
           if (!before) {
             return {
               current: cur,
@@ -4239,7 +4322,13 @@ export function createHqService(
     assertSafePayload(input, "$");
     const label = cleanString(input.label, 100, "label", true);
     const actor_name = cleanActor(input.actor_name || label);
-    const rawScopes = Array.isArray(input.scopes) && input.scopes.length > 0 ? input.scopes : ["hq:read"];
+    if (input.scopes !== undefined && !Array.isArray(input.scopes)) {
+      throw new HqValidationError("invalid_input", "scopes must be an array", 400);
+    }
+    if (Array.isArray(input.scopes) && input.scopes.length === 0) {
+      throw new HqValidationError("invalid_input", "Select at least one scope", 400);
+    }
+    const rawScopes = input.scopes ?? ["hq:read"];
     const scopes = [...new Set(rawScopes.map((s) => cleanEnum(s, VALID_SCOPES, "scope")))];
     const expires_at = input.expires_at ? cleanString(input.expires_at, 40, "expires_at", false) : null;
 

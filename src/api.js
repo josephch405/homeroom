@@ -9,14 +9,21 @@ import {
   publishArtifact,
 } from "./artifacts.js";
 import { requireAccessUser } from "./auth.js";
-import { HqValidationError } from "./core/guard.js";
+import { guardPolicyFromConfig, HqValidationError } from "./core/guard.js";
 import { buildMetaLoopDiagram, formatLoopsYamlBundle, formatLoopYaml } from "./core/loops.js";
 import { resolveHqConfig } from "./config.js";
 import { createHqService } from "./core/service.js";
 import { buildOpenApiSpec } from "./openapi.js";
 import { defaultPinnedShortcuts, enabledPortals, runPortalHook } from "./portals/registry.js";
 import { baseUrl, jsonResponse, lenientJsonParse, textResponse } from "./security.js";
-import { createDownloadTicket, createUploadTicket, listFiles } from "./tickets.js";
+import {
+  ARTIFACT_FILE_PREFIX,
+  cleanFileKey,
+  cleanFilePrefix,
+  createDownloadTicket,
+  createUploadTicket,
+  listFiles,
+} from "./tickets.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
 const utf8 = new TextEncoder();
@@ -92,20 +99,34 @@ export async function handleApiRequest(request, env, opts = {}) {
     });
   }
 
+  const hasRead = principal.scopes.includes("hq:read") || principal.scopes.includes("hq:write");
+  const hasWrite = principal.scopes.includes("hq:write");
+  const hasArtifactPublish = principal.scopes.includes("artifacts:publish");
+  const isArtifactMetaGet = method === "GET" && /^\/api\/v1\/artifacts\/[^/]+$/.test(pathname);
   const isArtifactPublish = method === "PUT" && /^\/api\/v1\/artifacts\/[^/]+$/.test(pathname);
+  const isFilesGet = method === "GET" && pathname === "/api/v1/files";
   const isTicketEndpoint = pathname === "/api/v1/tickets/upload" || pathname === "/api/v1/tickets/download";
   const isWrite = method !== "GET" && method !== "HEAD";
   if (isArtifactPublish) {
-    if (!principal.scopes.includes("artifacts:publish")) {
+    if (!hasArtifactPublish) {
       return jsonResponse({ error: "insufficient_scope", message: "Token lacks artifacts:publish scope" }, 403);
     }
-  } else if (isTicketEndpoint) {
-    // Ticket endpoints enforce per-target scopes below (hq:read for download, artifacts:publish for artifact upload, hq:write for file upload).
-  } else if (!isWrite) {
-    if (!principal.scopes.includes("hq:read") && !principal.scopes.includes("hq:write")) {
+  } else if (isArtifactMetaGet) {
+    if (!hasRead && !hasArtifactPublish) {
+      return jsonResponse({ error: "insufficient_scope", message: "Token lacks hq:read or artifacts:publish scope" }, 403);
+    }
+  } else if (isFilesGet) {
+    // Full file listing requires hq:read; artifacts:publish alone is allowed scoped strictly to artifacts/*.
+    if (!hasRead && !hasArtifactPublish) {
       return jsonResponse({ error: "insufficient_scope", message: "Token lacks hq:read scope" }, 403);
     }
-  } else if (!principal.scopes.includes("hq:write")) {
+  } else if (isTicketEndpoint) {
+    // Ticket endpoints enforce per-target scopes below (hq:read for download, artifacts:publish for artifact & artifacts/* uploads, hq:write for general file uploads).
+  } else if (!isWrite) {
+    if (!hasRead) {
+      return jsonResponse({ error: "insufficient_scope", message: "Token lacks hq:read scope" }, 403);
+    }
+  } else if (!hasWrite) {
     return jsonResponse({ error: "insufficient_scope", message: "Token lacks hq:write scope" }, 403);
   }
 
@@ -155,10 +176,27 @@ export async function handleApiRequest(request, env, opts = {}) {
       if (method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405, { Allow: "POST" });
       const body = await readJsonBody(request);
       const kind = String(body.target_kind ?? "artifact").trim().toLowerCase();
-      if (kind === "artifact" && !principal.scopes.includes("artifacts:publish")) {
-        return jsonResponse({ error: "insufficient_scope", message: "Token lacks artifacts:publish scope" }, 403);
-      }
-      if (kind !== "artifact" && !principal.scopes.includes("hq:write")) {
+      if (kind === "artifact") {
+        if (!hasArtifactPublish) {
+          return jsonResponse({ error: "insufficient_scope", message: "Token lacks artifacts:publish scope" }, 403);
+        }
+      } else if (kind === "file") {
+        if (!hasWrite) {
+          if (!hasArtifactPublish) {
+            return jsonResponse({ error: "insufficient_scope", message: "Token lacks hq:write scope" }, 403);
+          }
+          const cleanedKey = cleanFileKey(body.key ?? body.target_key, guardPolicyFromConfig(config));
+          if (!cleanedKey.startsWith(ARTIFACT_FILE_PREFIX)) {
+            return jsonResponse(
+              {
+                error: "insufficient_scope",
+                message: `Token lacks hq:write scope (artifacts:publish only permits file uploads under ${ARTIFACT_FILE_PREFIX})`,
+              },
+              403,
+            );
+          }
+        }
+      } else if (!hasWrite) {
         return jsonResponse({ error: "insufficient_scope", message: "Token lacks hq:write scope" }, 403);
       }
       return jsonResponse(
@@ -190,12 +228,32 @@ export async function handleApiRequest(request, env, opts = {}) {
       );
     }
 
-    // GET /api/v1/files (list indexed private R2 files)
+    // GET /api/v1/files (list indexed private R2 files; artifacts:publish-only tokens are scoped strictly to artifacts/*)
     if (pathname === "/api/v1/files") {
       if (method !== "GET") return jsonResponse({ error: "method_not_allowed" }, 405, { Allow: "GET" });
+      const rawPrefix = url.searchParams.get("prefix") || undefined;
+      let effectivePrefix = rawPrefix;
+      if (!hasRead) {
+        if (rawPrefix) {
+          const cleanedPrefix = cleanFilePrefix(rawPrefix, guardPolicyFromConfig(config));
+          if (!cleanedPrefix.startsWith(ARTIFACT_FILE_PREFIX)) {
+            return jsonResponse(
+              {
+                error: "insufficient_scope",
+                message: `Token lacks hq:read scope (artifacts:publish can only list files under ${ARTIFACT_FILE_PREFIX})`,
+              },
+              403,
+            );
+          }
+          effectivePrefix = cleanedPrefix;
+        } else {
+          effectivePrefix = ARTIFACT_FILE_PREFIX;
+        }
+      }
       return jsonResponse({
         files: await listFiles(env, {
           project_slug: url.searchParams.get("project") || undefined,
+          prefix: effectivePrefix,
           limit: url.searchParams.get("limit") || undefined,
         }),
       });

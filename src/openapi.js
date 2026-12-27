@@ -1,6 +1,7 @@
 // OpenAPI 3.1.0 specification for HQ thin REST API (/api/v1/*).
 // Ready to import into ChatGPT Custom GPT Actions, Gemini CLI tools, or iPhone Shortcuts.
 
+import { PROJECT_SUMMARY_GUIDE, PROJECT_SUMMARY_LIMIT, SECONDARY_REPO_ROLES } from "./core/project_fields.js";
 export function buildOpenApiSpec(base, opts = {}) {
   const origin = String(base || "https://hq.example.com").replace(/\/+$/, "");
   // Extra path items contributed by enabled portals (see src/portals/registry.js).
@@ -151,10 +152,24 @@ export function buildOpenApiSpec(base, opts = {}) {
                   type: "object",
                   properties: {
                     name: { type: "string" },
-                    summary: { type: "string" },
+                    summary: { type: "string", maxLength: PROJECT_SUMMARY_LIMIT, description: PROJECT_SUMMARY_GUIDE },
                     status: { type: "string", enum: ["active", "paused", "archived"] },
                     channel: { type: "string" },
                     repo_slug: { type: "string" },
+                    link: {
+                      type: "object", required: ["repo_slug"],
+                      description: "Send alone to edit or unlink one secondary repository. Use top-level repo_slug to promote.",
+                      properties: {
+                        repo_slug: { type: "string" },
+                        role: { type: "string", enum: SECONDARY_REPO_ROLES },
+                        description: { type: "string" },
+                        entrypoint: { type: "string" },
+                        repo_default_branch: { type: "string" },
+                        local_paths: { type: "object", additionalProperties: { type: "string" } },
+                        last_known_sha: { type: "string" },
+                        remove: { type: "boolean" },
+                      },
+                    },
                     repo_default_branch: { type: "string" },
                     local_paths: { type: "object", additionalProperties: { type: "string" } },
                     source_of_truth: { type: "string" },
@@ -187,6 +202,7 @@ export function buildOpenApiSpec(base, opts = {}) {
                     compact_summary: { type: "string" },
                     body: { type: "string" },
                     source: { type: "string" },
+                    repo_slug: { type: "string", description: "Linked repository for this revision" },
                     revision_sha: { type: "string" },
                     fresh_until: { type: "string" },
                     supersedes_id: { type: "string" },
@@ -689,9 +705,10 @@ export function buildOpenApiSpec(base, opts = {}) {
       "/api/v1/files": {
         get: {
           operationId: "listFiles",
-          summary: "List private R2 files indexed in HQ D1",
+          summary: "List private R2 files indexed in HQ D1 (artifacts:publish-only tokens are scoped to artifacts/)",
           parameters: [
             { name: "project", in: "query", schema: { type: "string" } },
+            { name: "prefix", in: "query", schema: { type: "string", description: "Key prefix filter, e.g. 'artifacts/my-app/'" } },
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
           ],
           responses: { 200: { description: "File metadata list" } },
