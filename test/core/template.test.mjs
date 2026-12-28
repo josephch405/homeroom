@@ -257,7 +257,7 @@ describe("HQ template core (no portals, config-driven)", () => {
     assert.match(homeHtml, /<a class="brand" href="\/">HQ<\/a>/);
     assert.ok(!homeHtml.includes('aria-label="Pinned shortcuts"'), "a fresh install has nothing pinned");
     assert.match(homeHtml, /Never stores raw secrets\./);
-    for (const p of ["/projects", "/memory", "/context", "/inbox", "/rules", "/tasks", "/loops", "/artifacts", "/audit", "/clients"]) {
+    for (const p of ["/projects", "/memory", "/context", "/inbox", "/tasks", "/loops", "/artifacts", "/audit", "/clients"]) {
       const res = await asOwner(plain.handler, plain.env, p);
       assert.equal(res.status, 200, p);
       const html = await res.text();

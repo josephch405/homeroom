@@ -2,7 +2,7 @@ const GEAR_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" st
 
 export function navLinks(active) {
   const normalized =
-    active === "/rules" || active === "/context"
+    active === "/context"
       ? "/memory"
       : active === "/inbox" || active === "/tasks" || active === "/loops" || active === "/work"
         ? "/work"
