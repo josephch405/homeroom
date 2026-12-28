@@ -260,6 +260,7 @@ export function createHqHandler(deps = {}) {
           const filterCategory = url.searchParams.get("category") || "all";
           const filterSalience = url.searchParams.get("salience") || "all";
           const filterScope = url.searchParams.get("scope") || "";
+          const filterEnforcement = url.searchParams.get("enforcement") || "all";
           const showArchived = url.searchParams.get("show") === "archived";
           const limit = 100;
           const onlyRules = filterCategory === "rule";
@@ -269,6 +270,7 @@ export function createHqHandler(deps = {}) {
             category: onlyRules ? "all" : filterCategory,
             salience: filterSalience,
             scope: filterScope || undefined,
+            enforcement: filterEnforcement,
             limit,
           };
           // Rules and other memories are separate queries so a long list of one can't push out the other.
@@ -293,6 +295,7 @@ export function createHqHandler(deps = {}) {
               filterCategory,
               filterSalience,
               filterScope,
+              filterEnforcement,
               limit,
             }),
             200,
@@ -300,8 +303,9 @@ export function createHqHandler(deps = {}) {
           );
         }
         if (pathname === "/rules") {
-          // Rules are part of the Memory page now. Old links and bookmarks land on the same items.
-          const to = new URLSearchParams({ category: url.searchParams.get("enforcement") === "soft_preference" ? "preference" : "rule" });
+          // Rules are part of the Memory page now. Old filtered links keep their exact filter.
+          const enforcement = url.searchParams.get("enforcement");
+          const to = new URLSearchParams(enforcement && enforcement !== "all" ? { enforcement } : { category: "rule" });
           const scope = url.searchParams.get("scope");
           if (scope) to.set("scope", scope);
           return redirect(`/memory?${to}`);

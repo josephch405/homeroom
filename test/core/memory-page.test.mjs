@@ -98,7 +98,7 @@ describe("Memory page", () => {
     assert.equal(brief.standing_rules.length, rowsUnder(html, "Rules").length);
   });
 
-  it("sends old /rules links to the same items", async () => {
+  it("sends old /rules links to the matching filter", async () => {
     const { svc, get, page } = makeApp();
     await seed(svc);
     const to = async (path) => {
@@ -107,8 +107,15 @@ describe("Memory page", () => {
       return res.headers.get("Location");
     };
     assert.equal(await to("/rules"), "/memory?category=rule");
-    assert.equal(await to("/rules?enforcement=soft_preference"), "/memory?category=preference");
+    assert.equal(await to("/rules?enforcement=soft_preference"), "/memory?enforcement=soft_preference");
     assert.equal(await to("/rules?scope=project"), "/memory?category=rule&scope=project");
+    // Strength and type are independent: a rule can be a soft one, and it has to stay in that filter.
+    await svc.upsertRule({ slug: "soft-rule", title: "soft-rule", body: "Prefer tea.", category: "rule", enforcement: "soft_preference" }, HUMAN);
+    const soft = await page("/memory?enforcement=soft_preference");
+    assert.deepEqual(names(rowsUnder(soft, "Rules")), ["soft-rule"]);
+    assert.deepEqual(names(rowsUnder(soft, "Pinned")), ["Tone"]);
+    await svc.forgetMemory({ path: "workflows/soft-rule" }, HUMAN);
+
     const all = await page("/memory?category=rule");
     assert.equal(rowsUnder(all, "Rules").length, 3);
     assert.deepEqual(rowsUnder(all, "Pinned"), []);
@@ -163,8 +170,10 @@ describe("Memory page", () => {
     await seed(svc);
     await svc.upsertRule({ slug: "pinned-rule", title: "Better wording", body: "New text." }, AGENT);
     const html = await page("/memory");
-    assert.match(html, /data-name="Better wording" data-replaces="1"/);
+    assert.match(html, /data-name="Better wording"[^>]* data-replaces="pinned-rule"/);
     assert.match(html, /replaces pinned-rule/);
+    // The row it replaces can be found by that name, so approving folds it away too.
+    assert.match(html, /data-state="active" data-name="pinned-rule" data-key="pinned-rule"/);
   });
 
   it("does not offer the dashboard-only filters to agents", () => {
