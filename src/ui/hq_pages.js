@@ -282,14 +282,64 @@ function toggleHomePin(btn) {
     { msg: nextPinned ? 'Pinned to Overview' : 'Removed from Overview' },
   );
 }
-function approveRuleBtn(btn) {
-  hqPost('/ui/api/rules/approve', { id: btn.dataset.id }, { msg: 'Rule approved' });
+const MEM_ACTIONS = {
+  approve: ['/ui/api/rules/approve', 'Approved'],
+  reject: ['/ui/api/rules/reject', 'Rejected'],
+  archive: ['/ui/api/memories/forget', 'Archived'],
+  restore: ['/ui/api/memories', 'Restored'],
+};
+// The page does not reload after these. A reload puts a different button under the pointer, and a
+// double-tap on Approve used to archive the rule it had just approved.
+async function memAct(btn, action) {
+  const row = btn.closest('.row');
+  const buttons = row.querySelectorAll('button');
+  const [url, done] = MEM_ACTIONS[action];
+  const payload = { id: row.dataset.id, reason: done + ' on the Memory page' };
+  if (action === 'restore') {
+    payload.lifecycle = 'active';
+    if (row.dataset.state === 'rejected') payload.approval_status = 'proposed';
+  }
+  buttons.forEach((b) => { b.disabled = true; });
+  const res = await hqPost(url, payload, { onOk: () => {} }).catch(() => { showToast('Could not reach HQ', true); return null; });
+  buttons.forEach((b) => { b.disabled = false; });
+  if (!res) return;
+  const strip = document.createElement('div');
+  strip.className = 'row mem-done';
+  strip.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = done + ': ' + row.dataset.name;
+  strip.append(text);
+  // Approving a replacement also retires the old rule, so one undo would not put both back.
+  if (res.audit_id && !(action === 'approve' && row.dataset.replaces)) {
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.textContent = 'Undo';
+    undo.onclick = async () => {
+      undo.disabled = true;
+      const back = await hqPost('/ui/api/audit/revert', { audit_id: res.audit_id, reason: 'Undone on the Memory page' }, { onOk: () => {} }).catch(() => null);
+      if (!back) { undo.disabled = false; return; }
+      strip.remove();
+      row.hidden = false;
+      countPending();
+    };
+    strip.append(undo);
+  }
+  row.hidden = true;
+  row.after(strip);
+  countPending();
 }
-function rejectRuleBtn(btn) {
-  hqPost('/ui/api/rules/reject', { id: btn.dataset.id, reason: 'Rejected in /rules' }, { msg: 'Proposal rejected' });
+function countPending() {
+  const n = document.querySelectorAll('#waiting .row[data-id]:not([hidden])').length;
+  document.querySelectorAll('#waiting [data-pending], nav.subtabs .st-badge').forEach((el) => { el.textContent = n; });
 }
-function archiveRuleBtn(btn) {
-  hqPost('/ui/api/rules', { id: btn.dataset.id, lifecycle: 'archived' }, { msg: 'Rule archived' });
+function saveMemoryForm(form) {
+  const f = formToJson(form);
+  const list = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
+  if (f.tags) f.tags = list(f.tags);
+  if (f.links) f.links = list(f.links);
+  if (f.priority !== undefined) f.priority = Number(f.priority);
+  if (f.overridable !== undefined) f.overridable = f.overridable === '1';
+  hqPost('/ui/api/memories', f);
 }
 function setLoopStatusBtn(btn) {
   const id = btn.dataset.id;
@@ -755,160 +805,6 @@ export function renderInboxPage({ site = DEFAULT_SITE, email, messages, filterSt
           <div class="actions"><button class="primary" type="submit">Post</button></div>
         </form>
       </section>`,
-  });
-}
-
-export function renderRulesPage({ site = DEFAULT_SITE, email, rules, filterScope = "", filterEnforcement = "all" }) {
-  const proposed = rules.filter((r) => r.lifecycle === "proposed");
-  const active = rules.filter((r) => r.lifecycle === "active" && !r.is_expired);
-  const others = rules.filter((r) => (r.lifecycle !== "proposed" && r.lifecycle !== "active") || r.is_expired);
-
-  const buildRuleUrl = ({ scope = filterScope, enforcement = filterEnforcement } = {}) => {
-    const qs = new URLSearchParams();
-    if (scope) qs.set("scope", scope);
-    if (enforcement && enforcement !== "all") qs.set("enforcement", enforcement);
-    return qs.toString() ? `/rules?${qs.toString()}` : "/rules";
-  };
-
-  const enfFilters = [
-    ["all", "All"],
-    ["hard_guardrail", "Hard guardrails"],
-    ["soft_preference", "Soft preferences"],
-  ]
-    .map(([val, label]) => `<a class="btn ${filterEnforcement === val ? "pill ok" : ""}" href="${buildRuleUrl({ enforcement: val })}">${label}</a>`)
-    .join("");
-
-  const scopeFilters = [
-    ["", "All scopes"],
-    ["global", "global"],
-    ["project", "project:*"],
-    ["client", "client:*"],
-    ["channel", "channel:*"],
-  ]
-    .map(([val, label]) => `<a class="btn ${filterScope === val ? "pill ok" : ""}" href="${buildRuleUrl({ scope: val })}">${label}</a>`)
-    .join("");
-
-  const renderRuleRow = (r) => {
-    const isExpiredActive = r.lifecycle === "active" && r.is_expired;
-    const statusLabel = isExpiredActive ? "expired" : r.lifecycle;
-    const statusTone =
-      statusLabel === "active"
-        ? "ok"
-        : statusLabel === "proposed"
-          ? "warn"
-          : statusLabel === "rejected" || statusLabel === "expired"
-            ? "bad"
-            : "";
-    const enfTone = r.enforcement === "hard_guardrail" ? "warn" : "";
-    const enfLabel =
-      r.enforcement === "hard_guardrail"
-        ? "hard guardrail"
-        : r.enforcement === "soft_preference"
-          ? "soft preference"
-          : r.enforcement;
-    const replaces = typeof r.source === "string" && r.source.startsWith("proposal_for:") ? r.source.slice("proposal_for:".length) : "";
-    return `
-    <div class="row">
-      <div style="flex:1;min-width:240px">
-        <div class="actions" style="margin-bottom:4px">
-          <span class="pill ${statusTone}">${esc(statusLabel)}</span>
-          <span class="pill ${enfTone}">${esc(enfLabel)}</span>
-          <span class="pill">${esc(r.scope)}</span>
-          <span class="pill">P${esc(String(r.priority))}</span>
-          <span class="pill">${r.overridable ? "overridable" : "locked"}</span>
-          ${r.salience === "pinned" ? `<span class="pill ok">pinned</span>` : ""}
-          ${r.expires_at ? `<span class="pill ${r.is_expired ? "bad" : "warn"}">expires ${esc(r.expires_at)}</span>` : ""}
-          <a class="pill" href="/memory?path=${encodeURIComponent(r.path)}">${esc(r.path)}</a>
-        </div>
-        <h3>${esc(r.title)}</h3>
-        <div class="muted">${esc(r.body)}</div>
-        <div class="mono muted" style="margin-top:4px">
-          ${esc(r.slug)} · by ${esc(r.updated_by)} · ${esc((r.updated_at || "").slice(0, 10))}${replaces ? ` · proposes update to ${esc(replaces)}` : ""}
-        </div>
-      </div>
-      <div class="actions">
-        ${r.lifecycle === "proposed" ? `<button type="button" class="primary" data-id="${esc(r.id)}" onclick="approveRuleBtn(this)">Approve</button>` : ""}
-        ${r.lifecycle === "proposed" ? `<button type="button" class="danger" data-id="${esc(r.id)}" onclick="rejectRuleBtn(this)">Reject</button>` : ""}
-        ${r.lifecycle === "active" ? `<button type="button" class="danger" data-id="${esc(r.id)}" onclick="archiveRuleBtn(this)">Archive</button>` : ""}
-      </div>
-    </div>`;
-  };
-
-  const memSubtabs = renderSubtabs(
-    [
-      { href: "/memory", label: "Tree" },
-      { href: "/rules", label: "Rules", badge: proposed.length > 0 ? String(proposed.length) : "" },
-      { href: "/context", label: "Project Context" },
-    ],
-    "/rules",
-  );
-
-  return renderHqLayout({
-    site,
-    title: "Standing Rules",
-    active: "/memory",
-    email,
-    body: `
-      ${memSubtabs}
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-        <h1>Standing Rules &amp; Guardrails</h1>
-      </div>
-      <div class="banner">Filtered governance view over HQ's unified <strong>memories</strong> tree (<code>category = rule</code> or <code>enforcement = hard_guardrail / soft_preference</code>). Agent writes to rules or guardrails always land in <strong>Pending Proposals</strong> until you approve.</div>
-      <section class="panel">
-        <div class="actions">${enfFilters} ${scopeFilters}</div>
-      </section>
-      ${proposed.length ? `<section class="panel"><h2>Pending Agent Proposals (${proposed.length})</h2>${proposed.map(renderRuleRow).join("")}</section>` : ""}
-      <section class="panel">
-        <h2>Active Guardrails &amp; Preferences (${active.length})</h2>
-        ${active.length ? active.map(renderRuleRow).join("") : `<p class="muted">No active standing rules match this filter.</p>`}
-      </section>
-      <section class="panel">
-        <h2>Add / Update Standing Rule (Active Immediately)</h2>
-        <form class="hq-form" onsubmit="event.preventDefault(); const f = formToJson(this); f.overridable = f.overridable === '1'; if (f.priority !== undefined) f.priority = Number(f.priority); hqPost('/ui/api/rules', f)">
-          <div class="form-row">
-            <label>Slug *<input name="slug" required placeholder="confirm-destructive"></label>
-            <label>Scope
-              <input name="scope" value="global" list="hq-scope-list" placeholder="global | project:my-project | client:claude">
-              <datalist id="hq-scope-list">
-                <option value="global"></option>
-                <option value="project:hq"></option>
-                <option value="client:claude"></option>
-                <option value="client:chatgpt"></option>
-                <option value="client:gemini"></option>
-              </datalist>
-            </label>
-            <label>Enforcement
-              <select name="enforcement">
-                <option value="hard_guardrail">hard_guardrail (rule)</option>
-                <option value="soft_preference">soft_preference</option>
-              </select>
-            </label>
-          </div>
-          <div class="form-row">
-            <label>Category
-              <select name="category">
-                <option value="rule">rule</option>
-                <option value="preference">preference</option>
-                <option value="safety">safety</option>
-                <option value="comms">comms</option>
-                <option value="device">device</option>
-              </select>
-            </label>
-            <label>Priority (lower = higher precedence)<input name="priority" type="number" value="100"></label>
-            <label>Overridable
-              <select name="overridable">
-                <option value="0">locked (hard guardrail)</option>
-                <option value="1">overridable</option>
-              </select>
-            </label>
-            <label>Expires At (optional ISO)<input name="expires_at" placeholder="e.g. 2027-01-07"></label>
-          </div>
-          <label>Title *<input name="title" required placeholder="Confirm before sends/deletes/deploys/pushes"></label>
-          <label>Body *<textarea name="body" required placeholder="Exact standing instruction"></textarea></label>
-          <div class="actions"><button class="primary" type="submit">Save Active Rule</button></div>
-        </form>
-      </section>
-      ${others.length ? `<section class="panel"><h2>Rejected / Expired / Superseded / Archived (${others.length})</h2>${others.map(renderRuleRow).join("")}</section>` : ""}`,
   });
 }
 
@@ -1524,14 +1420,7 @@ export function renderContextPage({
     return qs.toString() ? `/context?${qs.toString()}` : "/context";
   };
 
-  const memSubtabs = renderSubtabs(
-    [
-      { href: "/memory", label: "Tree" },
-      { href: "/rules", label: "Rules", badge: pendingRuleProposals > 0 ? String(pendingRuleProposals) : "" },
-      { href: "/context", label: "Project Context" },
-    ],
-    "/context",
-  );
+  const memSubtabs = memoryTabs("/context", pendingRuleProposals);
 
   const lcFilters = [
     ["active", "active"],
@@ -1602,188 +1491,251 @@ export function renderContextPage({
   });
 }
 
+export function memoryTabs(active, pending = 0) {
+  return renderSubtabs(
+    [
+      { href: "/memory", label: "Memory", badge: pending > 0 ? String(pending) : "" },
+      { href: "/context", label: "Project Context" },
+    ],
+    active,
+  );
+}
+
+const MEMORY_TYPES = [
+  ["rule", "rules"],
+  ["preference", "preferences"],
+  ["person", "people"],
+  ["fact", "facts"],
+  ["routine", "routines"],
+  ["goal", "goals"],
+  ["event", "events"],
+];
+
+/** A rule in the sense agents see it: sent in every brief, and only the owner can change it. */
+const isRule = (m) => m.category === "rule" || m.enforcement === "hard_guardrail";
+
+function memoryState(m) {
+  if (m.approval_status === "rejected") return "rejected";
+  if (m.lifecycle !== "active") return m.lifecycle;
+  if (m.approval_status === "proposed") return "proposed";
+  return m.is_expired ? "expired" : "active";
+}
+
+/**
+ * One page for everything agents remember. Rules are memories that need the owner's approval and go out in
+ * every brief, so they get a badge and a filter here instead of a page of their own.
+ */
 export function renderMemoryPage({
   site = DEFAULT_SITE,
   email,
-  memories,
+  rules = [],
+  memories = [],
+  proposals = [],
+  archived = null,
   tree = null,
   query = "",
   filterPath = "",
   filterCategory = "all",
   filterSalience = "all",
-  pendingRuleProposals = 0,
+  filterScope = "",
+  limit = 100,
 }) {
-  const buildMemUrl = ({ q = query, path = filterPath, category = filterCategory, salience = filterSalience } = {}) => {
+  const showArchived = archived !== null;
+  const buildMemUrl = (change = {}) => {
+    const f = { q: query, path: filterPath, category: filterCategory, salience: filterSalience, scope: filterScope, show: showArchived ? "archived" : "", ...change };
     const qs = new URLSearchParams();
-    if (q) qs.set("q", q);
-    if (path) qs.set("path", path);
-    if (category && category !== "all") qs.set("category", category);
-    if (salience && salience !== "all") qs.set("salience", salience);
+    for (const [k, v] of Object.entries(f)) if (v && v !== "all") qs.set(k, v);
     return qs.toString() ? `/memory?${qs.toString()}` : "/memory";
   };
+  const chip = (label, on, change) => `<a class="btn ${on ? "pill ok" : ""}"${on ? ' aria-current="true"' : ""} href="${esc(buildMemUrl(change))}">${esc(label)}</a>`;
 
   const roots = Array.isArray(tree?.roots) ? tree.roots : [];
+  const inRoot = (r) => filterPath === r.path || filterPath.startsWith(`${r.path}/`);
   const rootButtons = [
-    `<a class="btn ${!filterPath ? "pill ok" : ""}" href="${buildMemUrl({ path: "" })}">all (${tree?.total ?? memories.length})</a>`,
-    ...roots.map((r) => {
-      const isSelected = filterPath === r.path || filterPath.startsWith(`${r.path}/`);
-      return `<a class="btn ${isSelected ? "pill ok" : ""}" href="${buildMemUrl({ path: r.path })}">${esc(r.path)}/ (${r.count})</a>`;
-    }),
+    chip(`all folders (${tree?.total ?? 0})`, !filterPath, { path: "" }),
+    ...roots.map((r) => chip(`${r.path}/ (${r.count})`, inRoot(r), { path: r.path })),
   ].join("");
+  const subpaths = roots.filter(inRoot).flatMap((r) => (r.subpaths || []).map((sp) => chip(`${sp}/`, filterPath === sp, { path: sp })));
+  const typeButtons = [
+    chip("all types", filterCategory === "all", { category: "all" }),
+    ...MEMORY_TYPES.map(([value, label]) => chip(label, filterCategory === value, { category: value })),
+  ].join("");
+  const isFiltered = Boolean(query || filterPath || filterScope || filterCategory !== "all" || filterSalience !== "all");
 
-  const subpaths = [];
-  for (const r of roots) {
-    if (filterPath === r.path || filterPath.startsWith(`${r.path}/`)) {
-      for (const sp of r.subpaths || []) {
-        subpaths.push(`<a class="btn ${filterPath === sp ? "pill ok" : ""}" href="${buildMemUrl({ path: sp })}">${esc(sp)}/</a>`);
-      }
-    }
-  }
-
-  const breadcrumb = filterPath
-    ? `<div class="mono muted" style="margin-top:4px">Path: <a href="${buildMemUrl({ path: "" })}">/</a>${filterPath
-        .split("/")
-        .map((seg, idx, arr) => {
-          const acc = arr.slice(0, idx + 1).join("/");
-          return ` / <a href="${buildMemUrl({ path: acc })}">${esc(seg)}</a>`;
-        })
-        .join("")}</div>`
-    : "";
-
-  const cats = ["all", "preference", "rule", "person", "fact", "routine", "goal", "event"];
-  const catLinks = cats
-    .map((c) => `<a class="btn ${filterCategory === c ? "pill ok" : ""}" href="${buildMemUrl({ category: c })}">${c}</a>`)
-    .join("");
-  const pinHref = buildMemUrl({ salience: filterSalience === "pinned" ? "all" : "pinned" });
-
-  const pinned = memories.filter((m) => m.salience === "pinned");
-  const rest = memories.filter((m) => m.salience !== "pinned");
-
-  const renderMemRow = (m) => `
-    <div class="row">
-      <div style="flex:1;min-width:240px">
-        <div class="actions" style="margin-bottom:4px">
-          <a class="pill" href="${buildMemUrl({ path: m.parent_path || m.root || "" })}">${esc(m.path)}</a>
-          <span class="pill ${m.salience === "pinned" ? "ok" : ""}">${esc(m.salience)}</span>
-          <span class="pill">${esc(m.category)}</span>
-          ${m.enforcement === "hard_guardrail" ? `<span class="pill warn">hard guardrail</span>` : m.enforcement === "soft_preference" ? `<span class="pill">soft pref</span>` : ""}
-          ${m.scope && m.scope !== "global" ? `<span class="pill">${esc(m.scope)}</span>` : ""}
-          ${m.overridable === false ? `<span class="pill">locked</span>` : ""}
-          ${m.expires_at ? `<span class="pill warn">expires ${esc(m.expires_at)}</span>` : ""}
-          <span class="mono muted">by ${esc(m.updated_by)} · ${esc(m.updated_at.slice(0, 10))}</span>
+  const renderRow = (m) => {
+    const state = memoryState(m);
+    const rule = isRule(m);
+    const replaces = typeof m.source === "string" && m.source.startsWith("proposal_for:") ? m.source.slice("proposal_for:".length) : "";
+    const buttons =
+      state === "proposed"
+        ? `<button type="button" class="primary" onclick="memAct(this, 'approve')">Approve</button>
+           <button type="button" class="danger" onclick="memAct(this, 'reject')">Reject</button>`
+        : state === "active"
+          ? `${rule ? "" : `<button type="button" onclick="hqPost('/ui/api/memories', { id: this.closest('.row').dataset.id, salience: '${m.salience === "pinned" ? "normal" : "pinned"}' })">${m.salience === "pinned" ? "Unpin" : "Pin"}</button>`}
+             <button type="button" class="danger" onclick="memAct(this, 'archive')">Archive</button>`
+          : state === "superseded"
+            ? ""
+            : state === "expired"
+              ? `<button type="button" class="danger" onclick="memAct(this, 'archive')">Archive</button>`
+              : `<button type="button" onclick="memAct(this, 'restore')">Restore</button>`;
+    return `
+    <div class="row" data-id="${esc(m.id)}" data-state="${esc(state)}" data-name="${esc(m.title || m.path)}"${replaces ? ' data-replaces="1"' : ""}>
+      <div class="mem-main">
+        <div class="actions">
+          <span class="pill ${rule ? "warn" : ""}">${rule ? "rule" : esc(m.category)}</span>
+          ${rule && m.category !== "rule" ? `<span class="pill">${esc(m.category)}</span>` : ""}
+          ${state === "active" || state === "proposed" ? "" : `<span class="pill bad">${state === "superseded" ? "replaced" : esc(state)}</span>`}
+          ${m.scope && m.scope !== "global" ? `<a class="pill" href="${esc(buildMemUrl({ scope: m.scope }))}">${esc(m.scope)}</a>` : ""}
+          ${rule && m.overridable ? `<span class="pill">overridable</span>` : ""}
+          ${!rule && m.overridable === false ? `<span class="pill">locked</span>` : ""}
+          ${rule && m.priority !== 100 ? `<span class="pill">priority ${esc(String(m.priority))}</span>` : ""}
+          ${m.expires_at && state !== "expired" ? `<span class="pill warn">expires ${esc(m.expires_at.slice(0, 10))}</span>` : ""}
         </div>
         ${m.title ? `<h3>${esc(m.title)}</h3>` : ""}
-        <div>${esc(m.content)}</div>
+        <div class="mem-text">${esc(m.content)}</div>
         ${
           m.links?.length
-            ? `<div class="actions" style="margin-top:6px">${m.links
-                .map(
-                  (l) =>
-                    `<a class="pill" href="${buildMemUrl({ path: l.path })}">${l.direction === "in" ? "←" : "→"} ${esc(l.path)} (${esc(l.relation)})</a>`,
-                )
+            ? `<div class="actions">${m.links
+                .map((l) => `<a class="pill" href="${esc(buildMemUrl({ path: l.path }))}">${l.direction === "in" ? "←" : "→"} ${esc(l.path)} (${esc(l.relation)})</a>`)
                 .join("")}</div>`
             : ""
         }
-        ${m.tags?.length ? `<div class="mono muted" style="margin-top:4px">${m.tags.map((t) => `#${esc(t)}`).join(" ")}</div>` : ""}
+        <div class="mono muted">${
+          replaces ? `replaces ${esc(replaces)}` : `<a href="${esc(buildMemUrl({ path: m.parent_path || m.root || "" }))}">${esc(m.path)}</a>`
+        } · by ${esc(m.updated_by)} · <span style="white-space:nowrap">${esc((m.updated_at || "").slice(0, 10))}</span>${m.tags?.length ? ` · ${m.tags.map((t) => `#${esc(t)}`).join(" ")}` : ""}</div>
       </div>
-      <div class="actions">
-        <button onclick="hqPost('/ui/api/memories', { id: '${esc(m.id)}', salience: '${m.salience === "pinned" ? "normal" : "pinned"}' })">${m.salience === "pinned" ? "Unpin" : "Pin"}</button>
-        <button class="danger" onclick="hqPost('/ui/api/memories/forget', { id: '${esc(m.id)}', reason: 'Dashboard forget' })">Forget</button>
-      </div>
+      <div class="actions">${buttons}</div>
     </div>`;
+  };
 
-  const memSubtabs = renderSubtabs(
-    [
-      { href: "/memory", label: "Tree" },
-      { href: "/rules", label: "Rules", badge: pendingRuleProposals > 0 ? String(pendingRuleProposals) : "" },
-      { href: "/context", label: "Project Context" },
-    ],
-    "/memory",
-  );
+  const section = (title, note, list) =>
+    list.length
+      ? `<section class="panel">
+        <h2>${title} (${list.length}${list.length >= limit ? "+" : ""})</h2>
+        <p class="muted">${note}${list.length >= limit ? ` Showing the first ${limit}. Pick a folder or search to see the rest.` : ""}</p>
+        ${list.map(renderRow).join("")}
+      </section>`
+      : "";
+
+  const pinned = memories.filter((m) => m.salience === "pinned");
+  const rest = memories.filter((m) => m.salience !== "pinned");
+  const lists = showArchived
+    ? section("Archived", "Agents can't see any of these. Restore brings one back, and a rejected proposal goes back to waiting for your approval.", archived)
+    : section("Rules", "Sent to every agent in every brief. Agents can propose changes, but only you can approve them.", rules) +
+      section("Pinned", "Also sent to every agent in every brief.", pinned) +
+      section("Everything else", "Agents look these up when they need them.", rest);
+  const empty = showArchived ? "Nothing archived matches." : isFiltered ? "Nothing matches these filters." : "Nothing saved yet.";
 
   return renderHqLayout({
     site,
     title: "Memory",
     active: "/memory",
     email,
+    extraCss: `
+.row[hidden] { display: none; }
+.panel > h2, .panel > p { margin: 0; }
+.row > .mem-main { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.mem-text { white-space: pre-line; overflow-wrap: anywhere; }
+.mem-main .mono { overflow-wrap: anywhere; }
+.mem-done { justify-content: flex-start; align-items: center; color: var(--fg-2); }
+.mem-waiting { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+details.panel > summary { cursor: pointer; font-weight: 500; }`,
     body: `
-      ${memSubtabs}
+      ${memoryTabs("/memory", proposals.length)}
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-        <div class="actions">
-          <h1>Shared Memory Tree</h1>
-        </div>
+        <h1>Memory</h1>
         <form method="get" action="/memory" class="actions">
-          <input name="q" value="${esc(query)}" placeholder="Search memories (path / EN / 中文)..." style="min-width:220px">
+          <input name="q" value="${esc(query)}" aria-label="Search memory" placeholder="Search (path / EN / 中文)..." style="min-width:220px">
           ${filterPath ? `<input type="hidden" name="path" value="${esc(filterPath)}">` : ""}
           ${filterCategory !== "all" ? `<input type="hidden" name="category" value="${esc(filterCategory)}">` : ""}
+          ${filterScope ? `<input type="hidden" name="scope" value="${esc(filterScope)}">` : ""}
+          ${showArchived ? `<input type="hidden" name="show" value="archived">` : ""}
           <button class="primary" type="submit">Search</button>
-          ${query || filterPath ? `<a class="btn" href="/memory">Clear</a>` : ""}
+          ${isFiltered || showArchived ? `<a class="btn" href="/memory">Clear</a>` : ""}
         </form>
       </div>
+      ${
+        proposals.length
+          ? `<section class="panel mem-waiting" id="waiting">
+        <h2>Waiting for your approval (<span data-pending>${proposals.length}</span>)</h2>
+        <p class="muted">Agents proposed these. Nothing changes until you approve.</p>
+        ${proposals.map(renderRow).join("")}
+      </section>`
+          : ""
+      }
       <section class="panel">
-        <div class="kicker">Folders</div>
-        <div class="actions">${rootButtons}</div>
+        <div class="actions" aria-label="Type">${typeButtons}</div>
+        <div class="actions" aria-label="Folder">${rootButtons}</div>
         ${subpaths.length ? `<div class="actions">${subpaths.join("")}</div>` : ""}
-        ${breadcrumb}
-        <div class="actions" style="margin-top:4px">
-          ${catLinks}
-          <a class="btn ${filterSalience === "pinned" ? "pill ok" : ""}" href="${pinHref}">pinned only</a>
+        <div class="actions">
+          ${chip("pinned only", filterSalience === "pinned", { salience: filterSalience === "pinned" ? "all" : "pinned" })}
+          ${chip("archived", showArchived, { show: showArchived ? "" : "archived" })}
+          ${filterScope ? `<a class="btn pill ok" href="${esc(buildMemUrl({ scope: "" }))}">scope: ${esc(filterScope)} ×</a>` : ""}
         </div>
       </section>
-      <section class="panel">
-        <h2>Pinned Core Memories (${pinned.length})</h2>
-        <p class="muted">Always included in <code>hq_brief</code> for every connected agent.</p>
-        ${pinned.length ? pinned.map(renderMemRow).join("") : `<p class="muted">No pinned memories match this filter.</p>`}
-      </section>
-      <section class="panel">
-        <h2>Archival Memories (${rest.length})</h2>
-        <p class="muted">Organized by path tree with bidirectional cross-links and FTS5 + 中文 recall. Every edit is reversible in <a href="/audit">/audit</a>.</p>
-        ${rest.length ? rest.map(renderMemRow).join("") : `<p class="muted">No archival memories match this filter.</p>`}
-      </section>
-      <section class="panel">
-        <h2>Remember Something</h2>
-        <form class="hq-form" onsubmit="event.preventDefault(); const f = formToJson(this); if (f.tags) f.tags = f.tags.split(',').map((s) => s.trim()).filter(Boolean); if (f.links) f.links = f.links.split(',').map((s) => s.trim()).filter(Boolean); hqPost('/ui/api/memories', f)">
+      ${lists || `<section class="panel"><p class="muted">${empty}</p></section>`}
+      <details class="panel" id="add">
+        <summary>Add a memory or rule</summary>
+        <form class="hq-form" onsubmit="event.preventDefault(); saveMemoryForm(this)">
           <div class="form-row">
-            <label>Path (recommended)<input name="path" value="${esc(filterPath ? `${filterPath}/` : "")}" placeholder="e.g. people/alex/dates, topics/games/favorites"></label>
-            <label>Category
+            <label>Type
               <select name="category">
-                <option value="preference">preference</option>
-                <option value="rule">rule</option>
-                <option value="person">person</option>
                 <option value="fact" selected>fact</option>
+                <option value="preference">preference</option>
+                <option value="rule">rule (every agent follows it right away)</option>
+                <option value="person">person</option>
                 <option value="routine">routine</option>
                 <option value="goal">goal</option>
                 <option value="event">event</option>
               </select>
             </label>
-            <label>Salience
-              <select name="salience">
-                <option value="pinned">pinned (always in brief)</option>
-                <option value="normal" selected>normal (on recall)</option>
-                <option value="low">low</option>
-              </select>
-            </label>
-            <label>Expires At (optional ISO)<input name="expires_at" placeholder="e.g. 2027-01-15"></label>
-          </div>
-          <div class="form-row">
             <label>Title (optional)<input name="title" placeholder="Short heading"></label>
-            <label>Scope<input name="scope" value="global" placeholder="global | project:my-project | client:claude"></label>
-            <label>Enforcement
-              <select name="enforcement">
-                <option value="">auto (from category)</option>
-                <option value="hard_guardrail">hard_guardrail</option>
-                <option value="soft_preference">soft_preference</option>
-                <option value="informational">informational</option>
-              </select>
-            </label>
+            <label>Path (optional)<input name="path" value="${esc(filterPath ? `${filterPath}/` : "")}" placeholder="e.g. people/alex/dates"></label>
           </div>
-          <div class="form-row">
-            <label>Cross-links (comma-separated paths/keys)<input name="links" placeholder="e.g. people/alex/dates, events/trip-2026"></label>
-            <label>Tags (comma-separated)<input name="tags" placeholder="trip, travel"></label>
-          </div>
-          <label>Memory *<textarea name="content" required placeholder="Concise atomic fact or preference (${esc(site.privateHint)})"></textarea></label>
-          <div class="actions"><button class="primary" type="submit">Save Memory</button></div>
+          <label>Text *<textarea name="content" required placeholder="One fact, preference or instruction (${esc(site.privateHint)})"></textarea></label>
+          <details>
+            <summary class="muted" style="cursor:pointer">More options</summary>
+            <div class="hq-form" style="display:grid;gap:10px;margin-top:10px">
+              <div class="form-row">
+                <label>Show agents
+                  <select name="salience">
+                    <option value="normal" selected>when they look it up</option>
+                    <option value="pinned">in every brief (pinned)</option>
+                    <option value="low">low priority on lookup</option>
+                  </select>
+                </label>
+                <label>Applies to
+                  <input name="scope" value="global" list="hq-scope-list" placeholder="global | project:my-project | client:claude">
+                  <datalist id="hq-scope-list"><option value="global"></option><option value="project:hq"></option><option value="client:claude"></option><option value="client:chatgpt"></option><option value="client:gemini"></option></datalist>
+                </label>
+                <label>Expires (optional)<input name="expires_at" placeholder="e.g. 2027-01-15"></label>
+              </div>
+              <div class="form-row">
+                <label>Strength
+                  <select name="enforcement">
+                    <option value="">match the type</option>
+                    <option value="hard_guardrail">must follow (makes it a rule)</option>
+                    <option value="soft_preference">should follow</option>
+                    <option value="informational">just information</option>
+                  </select>
+                </label>
+                <label>Rule priority (lower wins)<input name="priority" type="number" placeholder="100"></label>
+                <label>Can an agent override it?
+                  <select name="overridable">
+                    <option value="">match the type</option>
+                    <option value="0">no</option>
+                    <option value="1">yes, with a reason</option>
+                  </select>
+                </label>
+              </div>
+              <div class="form-row">
+                <label>Related (comma-separated paths)<input name="links" placeholder="e.g. people/alex/dates"></label>
+                <label>Tags (comma-separated)<input name="tags" placeholder="trip, travel"></label>
+              </div>
+            </div>
+          </details>
+          <div class="actions"><button class="primary" type="submit">Save</button></div>
         </form>
-      </section>`,
+      </details>`,
   });
 }

@@ -4,6 +4,17 @@ Every release is a git tag with an entry here. Entries say what you need to do w
 
 Released migrations are never renamed or edited, because D1 tracks them by file name.
 
+## v0.7.0 (2026-12-28)
+
+**Rules moved into the Memory page.** They were already stored as memories. Now they get a badge and a filter there instead of a page of their own.
+
+- Proposals waiting for your approval are always at the top of the page.
+- The list is grouped by what agents see: rules and pinned items go out in every brief, and everything else is looked up when needed. Unpinned rules used to be listed as if agents didn't always get them.
+- Every item has the same Archive button, with Undo. Archived, rejected and expired items are under the "archived" filter, with Restore.
+- Buttons no longer reload the page. A double-tap on Approve used to archive the rule it had just approved.
+
+**Upgrading:** nothing to do. No migration, and no change to the tools or the REST API. `/rules` redirects to the same items on the Memory page. If your own tests read the `/rules` page, point them at `/memory`.
+
 ## v0.6.0 (2026-12-27)
 
 **Homeroom can now be installed as a package.** Your repo keeps its config and portals, and pins a Homeroom version. Running HQ from a clone still works the same way.

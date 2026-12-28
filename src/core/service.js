@@ -2131,11 +2131,26 @@ export function createHqService(
     include_archived = false,
     include_links = true,
     limit = 25,
+    // Dashboard only, not offered to agents. governed: only rules (true) or only the rest (false).
+    // inactive: only what agents can no longer see (archived, rejected, replaced or expired).
+    governed,
+    inactive = false,
   } = {}) {
     const nowIso = now();
     const clauses = [];
     const binds = [];
 
+    if (governed !== undefined) {
+      const rule = "(category = 'rule' OR enforcement = 'hard_guardrail')";
+      clauses.push(governed ? rule : `NOT ${rule}`);
+    }
+    if (inactive) {
+      clauses.push(`(lifecycle != 'active' OR approval_status = 'rejected' OR (approval_status = 'approved' AND expires_at < ?${binds.length + 1}))`);
+      binds.push(nowIso);
+      include_archived = true;
+      include_expired = true;
+      approval_status = "all";
+    }
     if (!include_archived) {
       clauses.push("lifecycle = 'active'");
     }

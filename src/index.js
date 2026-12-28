@@ -1,7 +1,7 @@
 // Guarded personal HQ request handler:
 //   - /api/v1/* & /api/openapi.json  -> Per-client Bearer tokens (api_clients)
 //   - portal public routes           -> Each enabled portal authenticates its own (src/portals/registry.js)
-//   - /, /projects/*, /artifacts/*, /inbox, /rules, /tasks, /audit, /clients, /ui/api/*, portal pages
+//   - /, /projects/*, /artifacts/*, /inbox, /memory, /tasks, /audit, /clients, /ui/api/*, portal pages
 //                                    -> Fail-closed Cloudflare Access human JWT
 //
 // OAuth 2.1 (/mcp, /authorize, /oauth/*, /.well-known/*) wraps this handler in src/worker.js
@@ -38,7 +38,6 @@ import {
   renderMemoryPage,
   renderProjectDetailPage,
   renderProjectsPage,
-  renderRulesPage,
   renderTasksPage,
   renderUsagePage,
 } from "./ui/hq_pages.js";
@@ -85,6 +84,11 @@ function injectArtifactDataScript(html, dataObj) {
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${tag}</head>`);
   if (/<body[^>]*>/i.test(html)) return html.replace(/<body[^>]*>/i, (m) => `${m}${tag}`);
   return `${html}${tag}`;
+}
+
+/** Everything an agent has proposed that still needs the owner's yes, whatever its type. */
+function pendingProposals(svc) {
+  return svc.recallMemories({ approval_status: "proposed", include_expired: true, limit: 100 });
 }
 
 function redirect(location) {
@@ -255,32 +259,52 @@ export function createHqHandler(deps = {}) {
           const filterPath = url.searchParams.get("path") || "";
           const filterCategory = url.searchParams.get("category") || "all";
           const filterSalience = url.searchParams.get("salience") || "all";
-          const [memories, tree, proposedRules] = await Promise.all([
-            svc.recallMemories({
-              query: query || undefined,
-              path_prefix: filterPath || undefined,
-              category: filterCategory,
-              salience: filterSalience,
-              limit: 100,
-            }),
+          const filterScope = url.searchParams.get("scope") || "";
+          const showArchived = url.searchParams.get("show") === "archived";
+          const limit = 100;
+          const onlyRules = filterCategory === "rule";
+          const filters = {
+            query: query || undefined,
+            path_prefix: filterPath || undefined,
+            category: onlyRules ? "all" : filterCategory,
+            salience: filterSalience,
+            scope: filterScope || undefined,
+            limit,
+          };
+          // Rules and other memories are separate queries so a long list of one can't push out the other.
+          const [rules, memories, archived, proposals, tree] = await Promise.all([
+            showArchived ? [] : svc.recallMemories({ ...filters, governed: true }),
+            showArchived || onlyRules ? [] : svc.recallMemories({ ...filters, governed: false }),
+            showArchived ? svc.recallMemories({ ...filters, inactive: true, ...(onlyRules ? { governed: true } : {}) }) : null,
+            pendingProposals(svc),
             svc.getMemoryTree(),
-            svc.listRules({ lifecycle: "proposed" }),
           ]);
           return htmlResponse(
             renderMemoryPage({
               site,
               email: auth.principal.email,
+              rules,
               memories,
+              proposals,
+              archived,
               tree,
               query,
               filterPath,
               filterCategory,
               filterSalience,
-              pendingRuleProposals: proposedRules.length,
+              filterScope,
+              limit,
             }),
             200,
             CSP_HQ_APP,
           );
+        }
+        if (pathname === "/rules") {
+          // Rules are part of the Memory page now. Old links and bookmarks land on the same items.
+          const to = new URLSearchParams({ category: url.searchParams.get("enforcement") === "soft_preference" ? "preference" : "rule" });
+          const scope = url.searchParams.get("scope");
+          if (scope) to.set("scope", scope);
+          return redirect(`/memory?${to}`);
         }
         if (pathname === "/context") {
           const filterLifecycle = url.searchParams.get("lifecycle") || "active";
@@ -295,7 +319,7 @@ export function createHqHandler(deps = {}) {
               stale_only: staleOnly,
               limit: 150,
             }),
-            svc.listRules({ lifecycle: "proposed" }),
+            pendingProposals(svc),
           ]);
           return htmlResponse(
             renderContextPage({
@@ -350,21 +374,6 @@ export function createHqHandler(deps = {}) {
           const filterState = url.searchParams.get("state") || "active";
           const messages = await svc.listMessages({ state: filterState, limit: 50 });
           return htmlResponse(renderInboxPage({ site, email: auth.principal.email, messages, filterState }), 200, CSP_HQ_APP);
-        }
-        if (pathname === "/rules") {
-          const filterScope = url.searchParams.get("scope") || "";
-          const filterEnforcement = url.searchParams.get("enforcement") || "all";
-          const rules = await svc.listRules({
-            lifecycle: "all",
-            scope: filterScope || undefined,
-            enforcement: filterEnforcement !== "all" ? filterEnforcement : undefined,
-            include_expired: true,
-          });
-          return htmlResponse(
-            renderRulesPage({ site, email: auth.principal.email, rules, filterScope, filterEnforcement }),
-            200,
-            CSP_HQ_APP,
-          );
         }
         if (pathname === "/tasks") {
           const statusParam = (url.searchParams.get("status") || "").toLowerCase();

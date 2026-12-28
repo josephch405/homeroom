@@ -91,7 +91,7 @@ export function renderHubPage({
   <section class="panel" style="border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, var(--surface));">
     <div class="panel-head">
       <span><span class="pill warn">${brief.pending_rule_proposals} pending</span> <strong>Standing-rule proposal${brief.pending_rule_proposals === 1 ? "" : "s"} awaiting your approval</strong></span>
-      <a href="/rules">Review in /rules →</a>
+      <a href="/memory">Review in Memory →</a>
     </div>
   </section>`
       : "";
