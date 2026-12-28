@@ -303,14 +303,15 @@ async function memAct(btn, action) {
   const res = await hqPost(url, payload, { onOk: () => {} }).catch(() => { showToast('Could not reach HQ', true); return null; });
   buttons.forEach((b) => { b.disabled = false; });
   if (!res) return;
-  const strip = document.createElement('div');
-  strip.className = 'row mem-done';
-  strip.setAttribute('role', 'status');
-  const text = document.createElement('span');
-  text.textContent = done + ': ' + row.dataset.name;
-  strip.append(text);
-  // Approving a replacement also retires the old rule, so one undo would not put both back.
-  if (res.audit_id && !(action === 'approve' && row.dataset.replaces)) {
+  const strip = foldRow(row, done);
+  if (action === 'approve' && row.dataset.replaces) {
+    // This also retired the old rule. Fold its row too, or its buttons would act on a record agents no
+    // longer see. There is no Undo, because one undo would not put both back.
+    const ref = row.dataset.replaces;
+    document.querySelectorAll('.row[data-state="active"]:not([hidden])').forEach((r) => {
+      if (r.dataset.key === ref || r.dataset.path === ref) foldRow(r, 'Replaced');
+    });
+  } else if (res.audit_id) {
     const undo = document.createElement('button');
     undo.type = 'button';
     undo.textContent = 'Undo';
@@ -324,9 +325,19 @@ async function memAct(btn, action) {
     };
     strip.append(undo);
   }
+  countPending();
+}
+/** Hides a row and leaves a one-line note where it was. */
+function foldRow(row, done) {
+  const strip = document.createElement('div');
+  strip.className = 'row mem-done';
+  strip.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = done + ': ' + row.dataset.name;
+  strip.append(text);
   row.hidden = true;
   row.after(strip);
-  countPending();
+  return strip;
 }
 function countPending() {
   const n = document.querySelectorAll('#waiting .row[data-id]:not([hidden])').length;
@@ -1538,11 +1549,12 @@ export function renderMemoryPage({
   filterCategory = "all",
   filterSalience = "all",
   filterScope = "",
+  filterEnforcement = "all",
   limit = 100,
 }) {
   const showArchived = archived !== null;
   const buildMemUrl = (change = {}) => {
-    const f = { q: query, path: filterPath, category: filterCategory, salience: filterSalience, scope: filterScope, show: showArchived ? "archived" : "", ...change };
+    const f = { q: query, path: filterPath, category: filterCategory, salience: filterSalience, scope: filterScope, enforcement: filterEnforcement, show: showArchived ? "archived" : "", ...change };
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(f)) if (v && v !== "all") qs.set(k, v);
     return qs.toString() ? `/memory?${qs.toString()}` : "/memory";
@@ -1560,7 +1572,7 @@ export function renderMemoryPage({
     chip("all types", filterCategory === "all", { category: "all" }),
     ...MEMORY_TYPES.map(([value, label]) => chip(label, filterCategory === value, { category: value })),
   ].join("");
-  const isFiltered = Boolean(query || filterPath || filterScope || filterCategory !== "all" || filterSalience !== "all");
+  const isFiltered = Boolean(query || filterPath || filterScope || filterCategory !== "all" || filterSalience !== "all" || filterEnforcement !== "all");
 
   const renderRow = (m) => {
     const state = memoryState(m);
@@ -1579,7 +1591,7 @@ export function renderMemoryPage({
               ? `<button type="button" class="danger" onclick="memAct(this, 'archive')">Archive</button>`
               : `<button type="button" onclick="memAct(this, 'restore')">Restore</button>`;
     return `
-    <div class="row" data-id="${esc(m.id)}" data-state="${esc(state)}" data-name="${esc(m.title || m.path)}"${replaces ? ' data-replaces="1"' : ""}>
+    <div class="row" data-id="${esc(m.id)}" data-state="${esc(state)}" data-name="${esc(m.title || m.path)}" data-key="${esc(m.key || "")}" data-path="${esc(m.path)}"${replaces ? ` data-replaces="${esc(replaces)}"` : ""}>
       <div class="mem-main">
         <div class="actions">
           <span class="pill ${rule ? "warn" : ""}">${rule ? "rule" : esc(m.category)}</span>
@@ -1649,6 +1661,7 @@ details.panel > summary { cursor: pointer; font-weight: 500; }`,
           ${filterPath ? `<input type="hidden" name="path" value="${esc(filterPath)}">` : ""}
           ${filterCategory !== "all" ? `<input type="hidden" name="category" value="${esc(filterCategory)}">` : ""}
           ${filterScope ? `<input type="hidden" name="scope" value="${esc(filterScope)}">` : ""}
+          ${filterEnforcement !== "all" ? `<input type="hidden" name="enforcement" value="${esc(filterEnforcement)}">` : ""}
           ${showArchived ? `<input type="hidden" name="show" value="archived">` : ""}
           <button class="primary" type="submit">Search</button>
           ${isFiltered || showArchived ? `<a class="btn" href="/memory">Clear</a>` : ""}
@@ -1671,6 +1684,7 @@ details.panel > summary { cursor: pointer; font-weight: 500; }`,
           ${chip("pinned only", filterSalience === "pinned", { salience: filterSalience === "pinned" ? "all" : "pinned" })}
           ${chip("archived", showArchived, { show: showArchived ? "" : "archived" })}
           ${filterScope ? `<a class="btn pill ok" href="${esc(buildMemUrl({ scope: "" }))}">scope: ${esc(filterScope)} ×</a>` : ""}
+          ${filterEnforcement !== "all" ? `<a class="btn pill ok" href="${esc(buildMemUrl({ enforcement: "" }))}">${esc(filterEnforcement.replace("_", " "))} ×</a>` : ""}
         </div>
       </section>
       ${lists || `<section class="panel"><p class="muted">${empty}</p></section>`}

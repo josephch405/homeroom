@@ -13,7 +13,7 @@ Released migrations are never renamed or edited, because D1 tracks them by file 
 - Every item has the same Archive button, with Undo. Archived, rejected and expired items are under the "archived" filter, with Restore.
 - Buttons no longer reload the page. A double-tap on Approve used to archive the rule it had just approved.
 
-**Upgrading:** nothing to do. No migration, and no change to the tools or the REST API. `/rules` redirects to the same items on the Memory page. If your own tests read the `/rules` page, point them at `/memory`.
+**Upgrading:** nothing to do. No migration, and no change to the tools or the REST API. `/rules` redirects to the rules filter on the Memory page. If your own tests read the `/rules` page, point them at `/memory`.
 
 ## v0.6.0 (2026-12-27)
 
