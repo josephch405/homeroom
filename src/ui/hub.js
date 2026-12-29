@@ -1,9 +1,10 @@
 import { navLinks } from "./navigation.js";
 // Authenticated landing page (/).
-// The HQ Command Center: pinned glance widgets, board, tasks, memory, projects, audit, clients.
+// The HQ Command Center: life areas first, then pinned glance widgets, with operations folded underneath.
 
 import { escapeHtml as esc } from "../security.js";
 import { VERSION } from "../version.js";
+import { renderAreas } from "./areas.js";
 import { FAVICON_LINK_TAG } from "./favicon.js";
 import { DEFAULT_SITE } from "./site.js";
 
@@ -12,6 +13,7 @@ export function renderHubPage({
   email,
   brief = null,
   pinnedShortcuts = [],
+  areas = [],
 }) {
   const hasSensitive = pinnedShortcuts.some((item) => item?.glance?.sensitive);
 
@@ -127,30 +129,25 @@ export function renderHubPage({
       : "";
 
   const urgent = brief?.inbox.filter(m => m.priority === "urgent") ?? [];
+  const urgentPanel = urgent.length
+    ? `
+  <section class="panel">
+    <div class="panel-head"><span class="kicker">Urgent messages</span><a href="/inbox">Open board →</a></div>
+    ${urgent.map(m => `<div class="item"><strong>${esc(m.subject)}</strong> <span class="meta">${esc(m.sender_actor)}</span></div>`).join("")}
+  </section>`
+    : "";
+  const claimsCount = brief?.active_claims?.length ?? 0;
+  const systemLine = [
+    loopsAttentionCount ? `${loopsAttentionCount} loop${loopsAttentionCount === 1 ? " needs" : "s need"} attention` : "",
+    claimsCount ? `${claimsCount} agent claim${claimsCount === 1 ? "" : "s"}` : "",
+  ].filter(Boolean).join(" · ") || "all quiet";
+  // Without areas the operations are the page, so they start open.
   const hqSection = brief
     ? `
-  <section class="stats">
-    <a class="stat" href="/tasks">
-      <div class="kicker">Upcoming Tasks</div>
-      <div class="num">${brief.upcoming_tasks.length}</div>
-    </a>
-    <a class="stat" href="/projects">
-      <div class="kicker">Active Projects</div>
-      <div class="num">${brief.projects.length}</div>
-    </a>
-    <a class="stat" href="/memory">
-      <div class="kicker">Memories (Pinned / All)</div>
-      <div class="num">${brief.pinned_total ?? (brief.pinned_memories ?? []).length} / ${brief.memories_total ?? 0}</div>
-    </a>
-  </section>
-  ${pendingRulesBanner}
-  ${loopsAlertBanner}
-  ${claimsBanner}
-  <section class="grid">
-    ${urgent.length ? `<div class="panel">
-      <div class="panel-head"><span class="kicker">Urgent messages</span><a href="/inbox">Open board →</a></div>
-      ${urgent.map(m => `<div class="item"><strong>${esc(m.subject)}</strong> <span class="meta">${esc(m.sender_actor)}</span></div>`).join("")}
-    </div>` : ""}
+  <details class="system"${areas.length ? "" : " open"}>
+    <summary><span class="kicker">System</span> <span class="${loopsSum?.failing_count > 0 ? "sys-bad" : "muted"}">${systemLine}</span></summary>
+    ${loopsAlertBanner}
+    ${claimsBanner}
     <div class="panel">
       <div class="panel-head"><span class="kicker">Upcoming Deadlines</span><a href="/tasks">All tasks →</a></div>
       ${
@@ -164,32 +161,34 @@ export function renderHubPage({
           : `<p class="muted">No open tasks.</p>`
       }
     </div>
-  </section>`
+  </details>`
     : "";
 
-  const privacyScript = hasSensitive
-    ? `
+  const privacyScript = `
 <script>
 (function(){
-  var wrap = document.getElementById('hq-dock-wrap');
-  var btn = document.getElementById('hq-eye-toggle');
-  if (!wrap || !btn) return;
-  function apply(hidden) {
-    wrap.dataset.hideAmounts = hidden ? '1' : '0';
-    btn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
-    btn.textContent = hidden ? 'Show $' : 'Hide $';
+  function eye(wrapId, btnId, field, storageKey, noun) {
+    var wrap = document.getElementById(wrapId);
+    var btn = document.getElementById(btnId);
+    if (!wrap || !btn) return;
+    function apply(hidden) {
+      wrap.dataset[field] = hidden ? '1' : '0';
+      btn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+      btn.textContent = (hidden ? 'Show ' : 'Hide ') + noun;
+    }
+    var revealed = false;
+    try { revealed = sessionStorage.getItem(storageKey) === '1'; } catch (e) {}
+    apply(!revealed);
+    btn.addEventListener('click', function () {
+      var nextHidden = wrap.dataset[field] !== '1';
+      try { sessionStorage.setItem(storageKey, nextHidden ? '0' : '1'); } catch (e) {}
+      apply(nextHidden);
+    });
   }
-  var revealed = false;
-  try { revealed = sessionStorage.getItem('hq_show_amounts') === '1'; } catch (e) {}
-  apply(!revealed);
-  btn.addEventListener('click', function () {
-    var nextHidden = wrap.dataset.hideAmounts !== '1';
-    try { sessionStorage.setItem('hq_show_amounts', nextHidden ? '0' : '1'); } catch (e) {}
-    apply(nextHidden);
-  });
+  eye('hq-dock-wrap', 'hq-eye-toggle', 'hideAmounts', 'hq_show_amounts', '$');
+  eye('hq-areas', 'hq-private-toggle', 'hidePrivate', 'hq_show_private', 'private');
 })();
-</script>`
-    : "";
+</script>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -219,7 +218,7 @@ ${FAVICON_LINK_TAG}
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.5; }
-.wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 64px; display: flex; flex-direction: column; gap: 24px; }
+.wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 64px; display: flex; flex-direction: column; gap: 32px; }
 header { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); padding-bottom: 14px; flex-wrap: wrap; }
 .brand { font-family: var(--font-display); font-size: 14px; font-weight: 500; letter-spacing: 0.28em; text-transform: uppercase; color: var(--fg); text-decoration: none; }
 nav.top { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 13px; }
@@ -228,18 +227,19 @@ nav.top a.active, nav.top a:hover { color: var(--fg); background: var(--surface-
 nav.top .nav-sep { width: 1px; height: 14px; background: var(--line-strong); margin: 0 2px; }
 nav.top a.gear { padding: 5px 7px; color: var(--fg-3); }
 nav.top a.gear:hover, nav.top a.gear.active { color: var(--fg); }
+@media (max-width: 640px) { nav.top { gap: 2px; } nav.top a { padding: 4px 5px; } nav.top .nav-sep { display: none; } }
 .meta { font-family: var(--font-mono); font-size: 12px; color: var(--fg-3); }
 .dock-wrap { display: flex; flex-direction: column; gap: 10px; }
 .dock-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .dock-head-actions { display: flex; align-items: center; gap: 10px; }
 .dock-eye {
-  font: 500 11px/1 var(--font-mono); color: var(--fg-2); background: var(--surface);
-  border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 9px; cursor: pointer;
+  font: 500 12px/1 var(--font-body); color: var(--fg-2); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 11px; cursor: pointer;
 }
 .dock-eye:hover { color: var(--fg); border-color: var(--accent); }
 .dock-manage { font-size: 12px; color: var(--fg-3); text-decoration: none; }
 .dock-manage:hover { color: var(--accent); }
-.dock { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.dock { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .dock-tile {
   display: flex; flex-direction: column; gap: 10px;
   padding: 13px 14px; border-radius: 13px; background: var(--surface); border: 1px solid var(--line);
@@ -288,18 +288,60 @@ nav.top a.gear:hover, nav.top a.gear.active { color: var(--fg); }
   .dock-val { font-size: 19px; }
   .dock-proj { display: none; }
 }
-.stats { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-.stat { padding: 14px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: inherit; text-decoration: none; }
-.stat:hover { border-color: var(--line-strong); }
-.stat .num { font-family: var(--font-mono); font-size: 24px; margin-top: 4px; }
-.grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.areas { display: flex; flex-direction: column; gap: 28px; padding-top: 20px; }
+.areas h1, .areas h2, .areas h3, .areas p { margin: 0; }
+.areas-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.areas-head h1 { font: 300 clamp(30px, 5vw, 42px)/1.12 var(--font-display); letter-spacing: -0.015em; text-wrap: balance; }
+.areas-head p { margin-top: 8px; color: var(--fg-2); }
+.areas-head .dock-eye { flex-shrink: 0; margin-top: 12px; }
+.areas-ask h2 { font-size: 13px; font-weight: 400; color: var(--fg-2); }
+.areas-ask > div { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 20px; }
+.areas-ask a { font: 400 20px/1.3 var(--font-display); color: var(--fg); text-decoration: none; }
+.areas-ask a:hover { color: var(--accent); }
+.areas-ask span { font-size: 13px; color: var(--fg-2); }
+.area {
+  display: grid; grid-template: "name text source" auto "status text source" 1fr / 190px minmax(0, 1fr) 140px;
+  gap: 4px 24px; padding: 20px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.area h3 { grid-area: name; font-size: 16px; font-weight: 500; }
+.area h3 a { color: inherit; text-underline-offset: 4px; text-decoration-color: var(--line-strong); }
+.area h3 a:hover { color: var(--accent); }
+.area-status { grid-area: status; align-self: start; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.area-status svg { flex-shrink: 0; width: 24px; height: auto; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.area-status.good { color: var(--good); }
+.area-status.calm { color: var(--accent); }
+.area-status.warn { color: var(--warn); }
+.area-status.none { color: var(--fg-2); }
+.area-status.none svg { stroke-dasharray: 0.1 5.6; }
+.area-text { grid-area: text; font-size: 16px; }
+.area-text small { display: block; margin-top: 2px; font-size: 14px; color: var(--fg-2); }
+.area-source { grid-area: source; padding-top: 3px; font-size: 13px; color: var(--fg-2); text-align: right; }
+.area-source span { display: block; }
+.area-source i { display: none; }
+.area-private { display: contents; }
+.area-hidden { display: none; color: var(--fg-2); }
+.areas[data-hide-private="1"] .area-private { display: none; }
+.areas[data-hide-private="1"] .area-hidden { display: block; }
+.system { border-top: 1px solid var(--line); padding-top: 16px; }
+.system > summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; font-size: 13px; list-style: none; }
+.system > summary::-webkit-details-marker { display: none; }
+.system > summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border: solid var(--fg-2); border-width: 0 1.5px 1.5px 0; transform: translateY(-3px) rotate(45deg); }
+.system[open] > summary::after { transform: rotate(-135deg); }
+.system > .panel { margin-top: 12px; }
+.sys-bad { color: var(--bad); }
+@media (max-width: 640px) {
+  header > .meta { display: none; }
+  .area { grid-template: "name status" auto "text text" auto "source source" auto / minmax(0, 1fr) auto; gap: 6px 16px; padding: 18px 0; }
+  .area-source { padding-top: 0; text-align: left; }
+  .area-source span, .area-source i { display: inline; }
+}
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; }
 .panel-head a { color: var(--accent); text-decoration: none; font-size: 13px; }
 .item { font-size: 13px; padding: 6px 0; border-top: 1px solid var(--line); }
 .item:first-of-type { border-top: none; }
 .muted { color: var(--fg-2); margin: 0; font-size: 13px; }
-.kicker { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-3); }
+.kicker { font-size: 13px; color: var(--fg-2); }
 .pill {
   align-self: flex-start; font-family: var(--font-mono); font-size: 11px; padding: 3px 10px;
   border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg-2);
@@ -317,10 +359,12 @@ footer { border-top: 1px solid var(--line); padding-top: 16px; font-size: 12px; 
     ${navLinks("/")}
     <div class="meta">${esc(email)}</div>
   </header>
+  ${brief ? `${pendingRulesBanner}${urgentPanel}` : ""}
+  ${renderAreas(areas)}
   ${dockSection}
   ${hqSection}
   <footer>
-    <span>HQ v${VERSION} · Guarded by Cloudflare Zero Trust Access (fail-closed JWT verification).</span>
+    <span>HQ v${VERSION}</span>
     <span>${esc(site.privateNotice)}.</span>
   </footer>
 </div>
