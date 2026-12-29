@@ -84,6 +84,8 @@ describe("Overview life areas", () => {
     await save(daysAgo(14), "default-ok");
     await save(daysAgo(5), "dated-old", { expires_at: "2026-12-17" });
     await save(daysAgo(60), "dated-ok", { expires_at: "2026-12-18" }); // good through that whole day
+    await save(svc, "ends-today", { expires_at: "2026-12-18", tags: ["paused"] });
+    await save(daysAgo(1), "ended-yesterday", { expires_at: "2026-12-17", tags: ["paused"] }); // saved on its last day
     await save(daysAgo(60), "words", { expires_at: "next summer" });
     await save(daysAgo(40), "refreshed", { expires_at: "2026-11-20" });
     await save(svc, "refreshed"); // updated without a new date
@@ -93,9 +95,18 @@ describe("Overview life areas", () => {
     assert.match(area(html, "Default Ok"), /^Default Ok On track/);
     assert.match(area(html, "Dated Old"), /^Dated Old No recent read/);
     assert.match(area(html, "Dated Ok"), /^Dated Ok On track/);
+    assert.match(area(html, "Ends Today"), /^Ends Today Paused until Dec 18/);
+    assert.match(area(html, "Ended Yesterday"), /^Ended Yesterday No recent read/);
     assert.match(area(html, "Words"), /^Words No recent read/);
     assert.match(area(html, "Refreshed"), /^Refreshed On track/);
     assert.match(area(html, "No Status"), /^No Status No recent read .*Sam , Dec 18$/);
+  });
+
+  it("still finds an area behind a pile of notes about another one", async () => {
+    const { svc, overview } = makeApp();
+    for (let i = 0; i < 101; i++) await svc.remember({ path: `areas/home/note-${i}`, content: "Detail." }, AGENT);
+    await svc.remember({ path: "areas/work", content: "Busy.", tags: ["attention"] }, AGENT);
+    assert.equal(headline(await overview()), "Work needs attention.");
   });
 
   it("asks only for the owner's open decisions, however many tasks there are", async () => {

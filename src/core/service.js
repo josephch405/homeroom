@@ -2141,6 +2141,8 @@ export function createHqService(
     // inactive: only what agents can no longer see (archived, rejected, replaced or expired).
     governed,
     inactive = false,
+    // Dashboard only: just the rows directly under path_prefix, not the notes below them.
+    children_only = false,
   } = {}) {
     const nowIso = now();
     const clauses = [];
@@ -2180,6 +2182,7 @@ export function createHqService(
         const likeIdx = binds.length + 2;
         binds.push(prefix, `${prefix}/%`);
         clauses.push(`(path = ?${eqIdx} OR path LIKE ?${likeIdx})`);
+        if (children_only) clauses.push(`path NOT LIKE ?${likeIdx} || '/%'`);
       }
     }
     if (category && category !== "all") {

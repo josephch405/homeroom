@@ -26,7 +26,8 @@ export function areaDecisionIds(memories) {
 /** The last day an area's read still counts as current (YYYY-MM-DD). */
 function goodUntil(m) {
   // expires_at is free text, and one from before the last update is left over from the previous read.
-  if (/^\d{4}-\d{2}-\d{2}/.test(m.expires_at ?? "") && m.expires_at > m.last_verified_at) return m.expires_at.slice(0, 10);
+  const [day] = /^\d{4}-\d{2}-\d{2}/.exec(m.expires_at ?? "") ?? [""];
+  if (day >= m.last_verified_at.slice(0, 10)) return day;
   return new Date(Date.parse(m.last_verified_at) + DEFAULT_GOOD_DAYS * 86_400_000).toISOString().slice(0, 10);
 }
 

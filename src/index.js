@@ -204,7 +204,7 @@ export function createHqHandler(deps = {}) {
         ? (() => {
             const svc = hqService();
             const loadAreas = async () => {
-              const memories = await svc.recallMemories({ path_prefix: "areas", include_expired: true, include_links: false, limit: 100 });
+              const memories = await svc.recallMemories({ path_prefix: "areas", children_only: true, include_expired: true, include_links: false, limit: 100 });
               const ids = areaDecisionIds(memories);
               // Only the owner's own open tasks count as "needs you".
               return { memories, decisions: ids.length ? await svc.listTasks({ ids, owner: config.ownerHandle, limit: 100 }) : [] };
