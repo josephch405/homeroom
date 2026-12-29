@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Island weekend · Homeroom</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f3e9;color:#163d41;font:17px/1.5 system-ui}
+main{width:min(92%,670px);margin:5vh auto}
+header,article{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,small{font:600 12px/1.5 monospace;letter-spacing:.09em;text-transform:uppercase}
+h1{font:normal clamp(38px,8vw,66px)/1 Georgia;margin:30px 0 14px;letter-spacing:-.04em}
+svg{display:block;width:100%;border-radius:12px;margin:22px 0}
+label{display:block;font-weight:600}
+input{width:100%;accent-color:#12645f;margin:16px 0}
+article{padding:15px 0;border-top:1px solid #abc1b9}
+strong{display:block;font:normal 28px Georgia}
+em{font:600 14px system-ui;color:#12645f}
+.late{color:#9c371a}
+aside{background:#17474a;color:white;padding:16px 18px;border-radius:10px}
+details{margin:24px 0;font-size:15px}
+summary{cursor:pointer;font-weight:bold}
+</style>
+<main>
+<header><span>Homeroom / Trip notes</span><span>Sunday · 02</span></header>
+<h1>Island weekend</h1>
+“I promised I’d be home by six.” <small> &nbsp; Saved in ChatGPT</small>
+<svg viewBox="0 0 660 126" role="img" aria-label="A small ferry heading across the bay toward the pier at sunset">
+<rect width="660" height="126" fill="#f4d2a8"/>
+<circle cx="477" cy="60" r="39" fill="#ec794a"/>
+<path fill="#68918b" d="M0 24 Q72 20 120 56 T275 79 L660 82 V126 H0Z"/>
+<path fill="#24585a" d="M660 20 Q588 32 559 63 L500 84 H660Z"/>
+<path fill="#60a69e" d="M0 79H660V126H0Z"/>
+<path stroke="#fce0af" stroke-width="3" d="M430 87h84m-72 10h56m-37 13h40m-55 8h30M115 93h114m-80 9h60"/>
+<path fill="#faedd5" d="M238 76V53H310L327 76Z"/>
+<path fill="#163d41" d="M215 73H346L328 92H235ZM249 58h12v9h-12zm20 0h12v9h-12zm20 0h12v9h-12zM263 53V37h14v16zM553 74H660V80H553ZM565 80h6v21h-6zm50 0h6v21h-6z"/>
+</svg>
+<label for="walk">Walk from the pier · <output id="minutes" for="walk">40</output> min</label>
+<input type="range" min="10" max="75" step="5" value="40" id="walk">
+<section aria-live="polite">
+<article><span>Ferry arrives<strong>4:50 pm</strong></span><span>Home by<strong></strong></span><em></em></article>
+<article><span>Ferry arrives<strong>5:35 pm</strong></span><span>Home by<strong></strong></span><em></em></article>
+<aside></aside>
+</section>
+<details><summary>How did Claude get this answer?</summary>
+<p>ChatGPT saved the 6 pm promise and the 40-minute walk in the project. Claude read that note and used the two ferry times you supplied. Each arrival time plus the walk gives the time you get home. Allow extra time for delays.</p>
+</details>
+<small>Fictional schedule · Offline example · Changes reset on reload</small>
+</main>
+<script>
+const walk = document.querySelector('#walk')
+function update() {
+  const minutes = Number(walk.value)
+  document.querySelector('#minutes').value = minutes
+  let choice = 'Neither works. Look for an earlier sailing.'
+  document.querySelectorAll('article').forEach((row, i) => {
+    const home = [290, 335][i] + minutes
+    const spare = 360 - home
+    row.querySelector('span + span strong').textContent =
+      Math.floor(home / 60) + ':' + String(home % 60).padStart(2, '0') + ' pm'
+    const note = row.querySelector('em')
+    note.classList.toggle('late', spare < 0)
+    note.textContent = spare === 0 ? 'Right at six' :
+      Math.abs(spare) + ' min ' + (spare > 0 ? 'early' : 'late')
+    if (spare >= 0) choice = (i ? 'Both work. The 5:35' : 'Take the 4:50. It') +
+      (spare ? ' leaves ' + spare + ' minutes to spare.' : ' leaves no room for delays.')
+  })
+  document.querySelector('aside').textContent = choice
+}
+walk.addEventListener('input', update)
+update()
+</script>
+</html>
