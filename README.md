@@ -1,10 +1,30 @@
 # Homeroom
 
-A self-hosted hub that all of your AI agents share. Every agent checks in here first, hears what happened while it was away, then goes off to do its own work. One Cloudflare Worker gives Claude, ChatGPT, Gemini, and any other MCP or REST client the same projects, notes, tasks, message board and rules, with a dashboard where you can see and undo everything they wrote.
+**Your personal MCP server, on your own domain.**
 
-It is built on Workers + D1 + KV + R2 behind Cloudflare Access, and personal use fits comfortably in their free allowances (R2 has to be enabled on the account).
+I kept asking one assistant what I’d decided with another. Then I’d go looking for the right chat, copy half of it over, and inevitably miss the one detail that mattered.
 
-Inside the product the hub is called HQ: the dashboard says HQ and every tool is prefixed `hq_` (`hq_brief`, `hq_save_context`, ...).
+So I gave them a place to leave each other notes. It turns out I like being able to open that place myself.
+
+Homeroom gives ChatGPT, Claude, Gemini and other MCP or REST clients a shared set of projects, memories and tasks. Open `hq.example.com` to see what changed, undo a write, or pull up something an assistant made for you.
+
+[Set up Homeroom](#self-host-quickstart) · [Try a handoff](#try-a-handoff) · [How access works](#how-access-works)
+
+## Try a handoff
+
+Say you’re taking the ferry to an island for the weekend. The important detail is that **you promised someone you’d be back by six**.
+
+1. In ChatGPT, ask “Save a project called Island weekend in HQ. I need to be home by 6 pm Sunday. It’s a 40-minute walk from the pier. Leave the return ferry open.”
+2. In a fresh Claude chat connected to the same server, ask “Check HQ for Island weekend. The ferries get in at 4:50 and 5:35. Which one works? Put both options in a little HTML page in HQ.”
+3. Open **Artifacts** in the dashboard. You can check the math yourself, even if you’ve closed both chats.
+
+[Download the sample page](docs/island.html) with GitHub’s download button and open it in a browser. Try changing the walk time. It’s a fictional example that works offline.
+
+Each assistant needs to read and write HQ for the handoff to work. Homeroom doesn’t import your chat history. Only connect clients you trust with the information you put there.
+
+## Where it runs
+
+You run one Worker in your own Cloudflare account with D1, KV, R2 and Access. You’ll need a domain on Cloudflare and R2 enabled. The dashboard is called HQ and the tools start with `hq_`, including `hq_brief` and `hq_save_context`.
 
 > If this repo contains `docs/INSTANCE.md`, read it first. It describes this particular deployment (how it deploys, which portals are on) and overrides the generic steps below.
 
@@ -88,6 +108,8 @@ You need a Cloudflare account, a domain on it (for the hostname), a recent Node 
 **1. Get the code and install**
 
 ```sh
+git clone https://github.com/josephch405/homeroom.git
+cd homeroom
 npm ci
 npm test
 ```
