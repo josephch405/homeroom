@@ -40,6 +40,7 @@ nav.top a.active, nav.top a:hover { color: var(--fg); background: var(--surface-
 nav.top .nav-sep { width: 1px; height: 14px; background: var(--line-strong); margin: 0 2px; }
 nav.top a.gear { padding: 5px 7px; color: var(--fg-3); }
 nav.top a.gear:hover, nav.top a.gear.active { color: var(--fg); }
+@media (max-width: 640px) { nav.top { gap: 2px; } nav.top a { padding: 4px 5px; } nav.top .nav-sep { display: none; } }
 nav.subtabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-top: -8px; }
 nav.subtabs a { font-size: 13px; font-weight: 500; color: var(--fg-2); padding: 5px 11px; border-radius: 8px; border: 1px solid transparent; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 nav.subtabs a:hover { color: var(--fg); background: var(--surface-2); text-decoration: none; }

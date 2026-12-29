@@ -1863,6 +1863,8 @@ export function createHqService(
     due_before,
     include_snoozed = false,
     limit = 40,
+    // Dashboard only, not offered to agents.
+    ids,
   } = {}) {
     const nowIso = now();
     const clauses = [];
@@ -1893,6 +1895,10 @@ export function createHqService(
     if (waiting_on) {
       clauses.push(`lower(waiting_on) = ?${binds.length + 1}`);
       binds.push(cleanString(waiting_on, 80, "waiting_on").toLowerCase());
+    }
+    if (ids) {
+      clauses.push(`id IN (SELECT value FROM json_each(?${binds.length + 1}))`);
+      binds.push(JSON.stringify(ids));
     }
     if (due_before) {
       clauses.push(`due_at IS NOT NULL AND due_at <= ?${binds.length + 1}`);

@@ -27,6 +27,37 @@ Around them:
 - **Rules need your approval.** Agents can only *propose* standing rules. They take effect when you approve them in the dashboard.
 - **Guards.** Writes that contain something shaped like a secret (API keys, tokens, private keys) are rejected. You can also name private folders that must never be referenced.
 
+## Life areas
+
+The Overview can open with how each part of your life is going, instead of a list of projects. An area is a memory saved at `areas/<name>`, so there is nothing to turn on: save one with `hq_remember` and the section appears. Four or five is plenty. The page opens with one sentence drawn from their statuses, such as "Nothing needs attention."
+
+```json
+{
+  "path": "areas/garden",
+  "title": "Garden",
+  "content": "Resting until spring, as planned.\nBeds cleared and covered.",
+  "tags": ["paused", "decision:tsk_abc", "dashboard:garden-plan"],
+  "source": "You said",
+  "expires_at": "2027-03-01",
+  "priority": 20
+}
+```
+
+| Field | On the Overview |
+| --- | --- |
+| `title`, `priority` | The area's name, and its place in the list (lowest first) |
+| `content` | First line: where it is heading. Second line: the latest thing that actually happened. Anything after that stays in Memory. |
+| `source` | Where that came from ("You said", "Budget sheet"), shown with the date it was last confirmed |
+| `expires_at` | The last day this still counts as current, as `YYYY-MM-DD`. After it the area says "No recent read". On a paused area it is the end of the pause: "Paused until Mar 1". Default: 14 days after the last update. |
+| `tags` | `progressing`, `on-track`, `paused` (on purpose) or `attention` (drifting, and won't fix itself). No status tag shows "No recent read". |
+| | `decision:<task id>` puts that task under "Needs you" while it is open and yours |
+| | `dashboard:<artifact slug>` links the name to an artifact |
+| | `private` hides the text until you tap "Show private". The status stays visible. |
+
+"Private" only covers the screen. Every agent you let read HQ can look these up, so keep amounts and anything sensitive out of them.
+
+To keep areas current, add a standing rule such as: *"When something meaningful changes in one of my life areas, update `areas/<name>`: the outcome, not the activity. Set `source` and `expires_at` every time. If I set the status myself, leave it alone until it expires."*
+
 ## Linking repositories
 
 Keep implementation details in GitHub. Use the project page or `hq_get_project` to find linked repositories and their entry points. The optional primary still supplies the project's top-level repository fields.

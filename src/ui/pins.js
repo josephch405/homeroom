@@ -55,7 +55,7 @@ const ICON_META = Object.freeze({
 
 const HQ_STAR_MINI_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true" style="flex-shrink:0"><path d="M12 2.5C12.8 8.8 15.2 11.2 21.5 12C15.2 12.8 12.8 15.2 12 21.5C11.2 15.2 8.8 12.8 2.5 12C8.8 11.2 11.2 8.8 12 2.5Z"/></svg>`;
 
-function prettyTitle(slug) {
+export function prettyTitle(slug) {
   return String(slug || "")
     .split("-")
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : ""))
@@ -73,7 +73,7 @@ export function pickIconMeta(iconKey, slug, kind, aliases = {}) {
   return ICON_META.artifact;
 }
 
-function fmtShortDueDate(raw) {
+export function fmtShortDueDate(raw) {
   if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return "";
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const m = Number(raw.slice(5, 7));

@@ -26,6 +26,7 @@ import {
   textResponse,
   withSecurityHeaders,
 } from "./security.js";
+import { areaDecisionIds, buildAreas } from "./ui/areas.js";
 import { FAVICON_SVG } from "./ui/favicon.js";
 import { getArtifactAssetResponse, getFileResponse, handleTicketRequest } from "./tickets.js";
 import {
@@ -202,15 +203,22 @@ export function createHqHandler(deps = {}) {
       const dbPromise = env?.DB
         ? (() => {
             const svc = hqService();
+            const loadAreas = async () => {
+              const memories = await svc.recallMemories({ path_prefix: "areas", include_expired: true, include_links: false, limit: 100 });
+              const ids = areaDecisionIds(memories);
+              // Only the owner's own open tasks count as "needs you".
+              return { memories, decisions: ids.length ? await svc.listTasks({ ids, owner: config.ownerHandle, limit: 100 }) : [] };
+            };
             return Promise.all([
               svc.getBrief({ limit: 5 }).catch(() => null),
               svc.getPinnedShortcuts().catch(() => ({ shortcuts: defaultPins, is_default: true })),
               svc.getTaskGlanceStats().catch(() => null),
+              loadAreas().catch(() => ({})),
             ]);
           })()
-        : Promise.resolve([null, { shortcuts: defaultPins, is_default: true }, null]);
+        : Promise.resolve([null, { shortcuts: defaultPins, is_default: true }, null, {}]);
 
-      const [artifacts, [brief, savedPins, taskStats], portalTiles] = await Promise.all([
+      const [artifacts, [brief, savedPins, taskStats, areas], portalTiles] = await Promise.all([
         artifactsPromise,
         dbPromise,
         loadPortalTiles(env, { nowMs }),
@@ -232,6 +240,7 @@ export function createHqHandler(deps = {}) {
           email: auth.principal.email,
           brief,
           pinnedShortcuts,
+          areas: buildAreas({ ...areas, artifacts, nowIso: new Date(nowMs).toISOString() }),
         }),
         200,
         CSP_HUB,

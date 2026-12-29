@@ -4,6 +4,17 @@ Every release is a git tag with an entry here. Entries say what you need to do w
 
 Released migrations are never renamed or edited, because D1 tracks them by file name.
 
+## v0.8.0 (unreleased)
+
+**The Overview can open with how your life is going.** Save a memory at `areas/<name>` and it gets a row with a status, where it is heading, the latest outcome, and how recent that is. One sentence at the top sums them up. Open tasks of yours that an area points at appear under "Needs you". The README has the fields.
+
+- Deadlines, loop alerts and agent claims are folded into one System line. It starts open if you have no areas.
+- The three count tiles are gone. "Upcoming Tasks" never went above 5, because the page only loads 5.
+- Rule proposals and urgent messages stay visible, now at the top.
+- The Overview is narrower and quieter, and the main navigation fits on one line on a phone.
+
+**Upgrading:** nothing to do. No migration, and no change to the tools or the REST API. If you already keep memories directly under `areas/`, they will appear on the Overview.
+
 ## v0.7.0 (2026-12-28)
 
 **Rules moved into the Memory page.** They were already stored as memories. Now they get a badge and a filter there instead of a page of their own.
