@@ -318,9 +318,15 @@ export async function handleArtifactMapTileRequest(
   }
 
   const edgeCache = cache !== undefined ? cache : typeof caches !== "undefined" ? caches.default : null;
-  const cacheKey = edgeCache
-    ? new Request(`https://tiles.homeroom.internal/${provider.id}/${provider.tag}/${z}/${x}/${y}`, { method: "GET" })
-    : null;
+  let cacheKey = null;
+  if (edgeCache) {
+    try {
+      const origin = new URL(request.url).origin;
+      cacheKey = new Request(`${origin}/__tile_cache/${provider.id}/${provider.tag}/${z}/${x}/${y}`, { method: "GET" });
+    } catch {
+      cacheKey = null;
+    }
+  }
 
   if (edgeCache && cacheKey) {
     try {
@@ -353,18 +359,23 @@ export async function handleArtifactMapTileRequest(
 
   let upstream;
   try {
+    // Use `redirect: "manual"` (supported on all Workers compatibility dates) and reject 3xx below.
     upstream = await fetchImpl(upstreamUrl, {
       method: "GET",
       headers: {
         "User-Agent": USER_AGENT,
         Accept: "image/png,image/webp,image/jpeg,image/avif;q=0.9",
       },
-      redirect: "error",
+      redirect: "manual",
     });
   } catch {
     return errorText("Upstream map tile request failed", 502);
   }
 
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel?.().catch(() => {});
+    return errorText("Upstream map tile redirect rejected", 502);
+  }
   if (upstream.status === 404 || upstream.status === 204) {
     return errorText("Tile not found", 404);
   }
