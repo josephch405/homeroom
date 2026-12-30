@@ -78,34 +78,34 @@ describe("Artifact map tile proxy (/artifacts/_tiles)", () => {
     assert.equal(listRes.status, 200);
     assert.deepEqual(await listRes.json(), { providers: [] });
 
-    const tileRes = await asOwner(handler, env, "/artifacts/_tiles/carto-dark/12/3429/1751.png");
+    const tileRes = await asOwner(handler, env, "/artifacts/_tiles/esri-dark/12/3429/1751.png");
     assert.equal(tileRes.status, 404);
     assert.equal(upstreamCalls.length, 0);
   });
 
   it("requires Cloudflare Access authentication (fail closed)", async () => {
-    const { env, handler, upstreamCalls } = makeApp({ MAP_TILE_PROVIDERS: "carto-dark" });
-    const unauth = await handler(new Request(`${ORIGIN}/artifacts/_tiles/carto-dark/12/3429/1751.png`), env);
+    const { env, handler, upstreamCalls } = makeApp({ MAP_TILE_PROVIDERS: "esri-dark" });
+    const unauth = await handler(new Request(`${ORIGIN}/artifacts/_tiles/esri-dark/12/3429/1751.png`), env);
     assert.equal(unauth.status, 401);
     assert.equal(upstreamCalls.length, 0);
   });
 
   it("proxies enabled preset tiles, strips query strings, and edge-caches verified images", async () => {
     const cache = createMemoryCache();
-    const { env, handler, upstreamCalls } = makeApp({ MAP_TILE_PROVIDERS: "carto-dark,osm" }, null, cache);
+    const { env, handler, upstreamCalls } = makeApp({ MAP_TILE_PROVIDERS: "esri-dark,osm" }, null, cache);
 
     const listRes = await asOwner(handler, env, "/artifacts/_tiles");
     assert.equal(listRes.status, 200);
     const listed = await listRes.json();
     assert.deepEqual(
       listed.providers.map((p) => p.id),
-      ["carto-dark", "osm"],
+      ["esri-dark", "osm"],
     );
-    assert.equal(listed.providers[0].tile_url, "/artifacts/_tiles/carto-dark/{z}/{x}/{y}.png");
+    assert.equal(listed.providers[0].tile_url, "/artifacts/_tiles/esri-dark/{z}/{x}/{y}.png");
     assert.equal("url" in listed.providers[0], false);
 
     // Incoming query string must never reach upstream (blocks image-URL exfiltration)
-    const r1 = await asOwner(handler, env, "/artifacts/_tiles/carto-dark/12/3429/1751.png?leak=secret");
+    const r1 = await asOwner(handler, env, "/artifacts/_tiles/esri-dark/12/3429/1751.png?leak=secret");
     assert.equal(r1.status, 200);
     assert.equal(r1.headers.get("Content-Type"), "image/png");
     assert.equal(r1.headers.get("Cache-Control"), "private, max-age=86400");
@@ -114,23 +114,27 @@ describe("Artifact map tile proxy (/artifacts/_tiles)", () => {
     assert.deepEqual(new Uint8Array(await r1.arrayBuffer()), TINY_PNG);
 
     assert.equal(upstreamCalls.length, 1);
-    assert.equal(upstreamCalls[0].url, ["https://a.basemaps.cartocdn.com/dark_all/12/3429/1751", "2x.png"].join("@"));
+    assert.equal(
+      upstreamCalls[0].url,
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/12/1751/3429",
+    );
     assert.equal(upstreamCalls[0].init.redirect, "error");
     assert.equal(cache.puts, 1);
 
     // Second request hits edge cache without touching upstream
-    const r2 = await asOwner(handler, env, "/artifacts/_tiles/carto-dark/12/3429/1751");
+    const r2 = await asOwner(handler, env, "/artifacts/_tiles/esri-dark/12/3429/1751");
     assert.equal(r2.status, 200);
     assert.equal(r2.headers.get("Cache-Control"), "private, max-age=86400");
     assert.equal(upstreamCalls.length, 1);
     assert.equal(cache.hits, 1);
   });
 
-  it("supports custom WMTS {z}/{y}/{x} templates and server-side secret keys without exposing them", async () => {
+  it("supports custom WMTS {z}/{y}/{x} templates, subdomains, and server-side secret keys without exposing them", async () => {
     const customConfig = {
-      "carto-light": true,
+      "esri-light": true,
       "wmts-grid": {
-        url: "https://tiles.example.test/wmts/base/{z}/{y}/{x}?api_key={key}",
+        url: "https://{s}.tiles.example.test/wmts/base/{z}/{y}/{x}?api_key={key}",
+        subdomains: ["a", "b"],
         max_zoom: 18,
         attribution: "Example Survey",
         secret_env: "MAP_TILE_API_KEY",
@@ -151,7 +155,7 @@ describe("Artifact map tile proxy (/artifacts/_tiles)", () => {
     assert.equal(tileRes.status, 200);
     assert.equal(
       upstreamCalls[0].url,
-      "https://tiles.example.test/wmts/base/14/7005/13719?api_key=demo-tile-secret-123",
+      "https://a.tiles.example.test/wmts/base/14/7005/13719?api_key=demo-tile-secret-123",
     );
 
     // Missing Worker secret fails closed with 503
