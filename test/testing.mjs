@@ -6,7 +6,7 @@
 export { getArtifactHtml, getArtifactMeta, listArtifacts } from "../src/artifacts.js";
 export { clearJwksCache } from "../src/auth.js";
 export { createHqHandler } from "../src/index.js";
-export { buildHqMcpServer } from "../src/mcp.js";
+export { buildHqMcpServer, requestServer } from "../src/mcp.js";
 export * from "../src/portal.js";
 export { defaultPinnedShortcuts, enabledPortals, setPortals } from "../src/portals/registry.js";
 export { VERSION } from "../src/version.js";

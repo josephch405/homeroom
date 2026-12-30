@@ -8,7 +8,7 @@ So I gave them a place to leave each other notes. It turns out I like being able
 
 Homeroom gives ChatGPT, Claude, Gemini and other MCP or REST clients a shared set of projects, memories and tasks. Open `hq.example.com` to see what changed, undo a write, or pull up something an assistant made for you.
 
-[Set up Homeroom](#self-host-quickstart) · [Try a handoff](#try-a-handoff) · [How access works](#how-access-works)
+[Set up Homeroom](#self-host-quickstart) · [Try a handoff](#try-a-handoff) · [Electives](#electives) · [How access works](#how-access-works)
 
 ## Try a handoff
 
@@ -43,7 +43,7 @@ Five primitives, each available over MCP, REST and the dashboard:
 Around them:
 
 - **Claims.** An agent takes a lease on a task before working on it, so two agents don't do the same thing.
-- **Audit log with revert.** Every write records who did it and the before/after. One click undoes it.
+- **Audit log with revert.** See who made a change and inspect the history. You can undo supported changes in the dashboard.
 - **Rules need your approval.** Agents can only *propose* standing rules. They take effect when you approve them in the dashboard.
 - **Guards.** Writes that contain something shaped like a secret (API keys, tokens, private keys) are rejected. You can also name private folders that must never be referenced.
 
@@ -175,9 +175,15 @@ Everything personal is configuration, set as `vars` in `wrangler.jsonc`. All of 
 
 `src/config.js` documents each one. `wrangler.example.jsonc` has commented examples.
 
+### Electives
+
+Open the gear → **Electives**, type a deck name and select **Install Anki**. Ask a connected assistant to make a card. Review it in the dashboard, then tap to add it in AnkiMobile or download it for desktop. No extra service is required for this flow.
+
+[Set up automatic AnkiWeb sync or build another Elective](docs/electives.md). The optional sync workflow uses a private GitHub repository. Nothing runs on a schedule until you configure it.
+
 ### Portals
 
-A portal is an optional dashboard that plugs into HQ with its own pages, REST endpoints, MCP tools, a native artifact slug and a pinned tile on the Overview. Homeroom ships with none. To add one, write a module that exports a portal object and add it to the list in `src/portals/index.js`. `src/portals/registry.js` lists the hooks.
+A portal is an optional dashboard that plugs into HQ with its own pages, REST endpoints, MCP tools, a native artifact slug and a pinned tile on the Overview. A fresh clone ships with no extra dashboards. It lists Anki as an optional Elective. To add one, write a module that exports a portal object and add it to the list in `src/portals/index.js`. `src/portals/registry.js` lists the hooks.
 
 ## Install it as a package
 
@@ -237,7 +243,7 @@ npm run deploy
 - **Fail closed.** Missing or placeholder Access config returns 503. There is no unauthenticated fallback anywhere.
 - **No raw secrets.** `src/core/guard.js` rejects writes that contain secret-shaped values, without logging or echoing them. `credential_refs` stores pointers such as `cf:worker:VAR`, never the value.
 - **Agents propose, you approve.** Agent writes to standing rules stay `proposed` until you approve them.
-- **Everything is attributable and reversible.** Each write lands in `audit_log` in the same D1 batch as the change.
+- **Audit history.** Each database change and its audit entry share a D1 batch. Electives log the operation without its content. External effects cannot be reverted from the dashboard.
 - **Artifacts are static.** Published HTML is served with a CSP that allows no network requests and no form posts.
 
 ## License
