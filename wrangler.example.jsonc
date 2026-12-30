@@ -45,7 +45,9 @@
     // "ICON_ALIASES": { "my-project": "chart" },
     // "ARTIFACT_LABELS": { "weekly-report": "Weekly" },
     // "OVERWORLD_REALMS": { "my-project": "lab" },
-    // "OVERWORLD_LINKS": [{ "a": "my-project", "b": "hq", "w": 1, "why": "shares a deploy" }]
+    // "OVERWORLD_LINKS": [{ "a": "my-project", "b": "hq", "w": 1, "why": "shares a deploy" }],
+    // Same-origin raster map tiles for artifacts (/artifacts/_tiles/:provider/:z/:x/:y). Off by default.
+    // "MAP_TILE_PROVIDERS": "carto-dark,carto-light"
   },
 
   // Worker secrets (set with `npx wrangler secret put NAME`, NEVER put them in this file):

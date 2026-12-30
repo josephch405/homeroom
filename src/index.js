@@ -12,6 +12,7 @@ import { electivePage, ownerAction } from "./electives/dashboard.js";
 import { connectionRequest, manageConnection } from "./electives/connections.js";
 import { handleApiRequest } from "./api.js";
 import { getArtifactData, getArtifactHtml, getArtifactMeta, listArtifacts } from "./artifacts.js";
+import { handleArtifactMapTileRequest, listMapTileProviders } from "./map-tiles.js";
 import { requireAccessUser } from "./auth.js";
 import { resolveHqConfig } from "./config.js";
 import { HqValidationError } from "./core/guard.js";
@@ -125,8 +126,9 @@ export function createHqHandler(deps = {}) {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => Date.now());
   const nowIso = () => new Date(now()).toISOString();
+  const tileCache = deps.tileCache;
 
-  return async function handleRequest(request, env) {
+  return async function handleRequest(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
 
@@ -700,6 +702,34 @@ export function createHqHandler(deps = {}) {
         if (err instanceof HqValidationError) return textResponse(err.message, err.status);
         throw err;
       }
+    }
+
+    // Same-origin XYZ raster map tile proxy for artifacts (Access human JWT, opt-in via MAP_TILE_PROVIDERS)
+    if (pathname === "/artifacts/_tiles") {
+      if (request.method !== "GET") return textResponse("Method not allowed", 405, { Allow: "GET" });
+      return jsonResponse({ providers: listMapTileProviders(config.mapTileProviders) }, 200);
+    }
+    const artifactTileRoute = /^\/artifacts\/_tiles\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(pathname);
+    if (artifactTileRoute) {
+      let providerId, rawZ, rawX, rawY;
+      try {
+        providerId = decodeURIComponent(artifactTileRoute[1]);
+        rawZ = decodeURIComponent(artifactTileRoute[2]);
+        rawX = decodeURIComponent(artifactTileRoute[3]);
+        rawY = decodeURIComponent(artifactTileRoute[4]);
+      } catch {
+        return textResponse("Invalid tile path encoding", 400);
+      }
+      return handleArtifactMapTileRequest(request, env, {
+        providers: config.mapTileProviders,
+        providerId,
+        rawZ,
+        rawX,
+        rawY,
+        fetchImpl,
+        cache: tileCache,
+        ctx,
+      });
     }
 
     const artifactDataRoute = /^\/artifacts\/([^/]+)\/data\.json$/.exec(pathname);
