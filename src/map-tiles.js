@@ -257,6 +257,37 @@ function errorText(message, status, extra) {
   });
 }
 
+async function readLimitedBytes(response, maxBytes) {
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function handleArtifactMapTileRequest(
   request,
   env,
@@ -349,11 +380,12 @@ export async function handleArtifactMapTileRequest(
 
   const declaredLen = Number(upstream.headers.get("Content-Length") ?? 0);
   if (Number.isFinite(declaredLen) && declaredLen > MAX_TILE_BYTES) {
+    await upstream.body?.cancel?.().catch(() => {});
     return errorText("Upstream tile exceeds size limit", 502);
   }
 
-  const bytes = await upstream.arrayBuffer();
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_TILE_BYTES) {
+  const bytes = await readLimitedBytes(upstream, MAX_TILE_BYTES);
+  if (!bytes || bytes.byteLength === 0) {
     return errorText("Upstream tile size invalid", 502);
   }
 

@@ -187,12 +187,24 @@ describe("Artifact map tile proxy (/artifacts/_tiles)", () => {
     const missingTile = makeApp({ MAP_TILE_PROVIDERS: "osm" }, () => new Response("Not Found", { status: 404 }));
     assert.equal((await asOwner(missingTile.handler, missingTile.env, "/artifacts/_tiles/osm/2/1/1.png")).status, 404);
 
-    // Reject oversized upstream tiles (> 2 MiB)
-    const huge = makeApp(
-      { MAP_TILE_PROVIDERS: "osm" },
-      () => new Response(new Uint8Array(2 * 1024 * 1024 + 10), { status: 200, headers: { "Content-Type": "image/png" } }),
-    );
-    assert.equal((await asOwner(huge.handler, huge.env, "/artifacts/_tiles/osm/2/1/1.png")).status, 502);
+    // Reject oversized upstream tiles (> 2 MiB) and cancel streaming bodies early without Content-Length
+    let chunksPulled = 0;
+    let streamCancelled = false;
+    const hugeStream = makeApp({ MAP_TILE_PROVIDERS: "osm" }, () => {
+      const body = new ReadableStream({
+        pull(controller) {
+          chunksPulled += 1;
+          controller.enqueue(new Uint8Array(512 * 1024));
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "image/png" } });
+    });
+    assert.equal((await asOwner(hugeStream.handler, hugeStream.env, "/artifacts/_tiles/osm/2/1/1.png")).status, 502);
+    assert.equal(streamCancelled, true);
+    assert.ok(chunksPulled <= 6, `expected early cancel around 2 MiB, pulled ${chunksPulled} chunks`);
   });
 
   it("rejects SSRF-prone custom tile URLs and reserved secret env names", () => {
