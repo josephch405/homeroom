@@ -68,10 +68,12 @@ def configure(options):
     key_file = options.get("key_file")
 
     def saved():
-        if not key_file:
-            return {"hkey": os.environ["ANKIWEB_SYNC_KEY"].strip()}
-        data = json.loads(Path(key_file).expanduser().read_text(encoding="utf-8"))
-        return {"hkey": data["hkey"], "endpoint": data.get("endpoint") or None}
+        data = (json.loads(Path(key_file).expanduser().read_text(encoding="utf-8")) if key_file
+                else {"hkey": os.environ.get("ANKIWEB_SYNC_KEY")})
+        key = data["hkey"]
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Missing AnkiWeb key.")
+        return {"hkey": key.strip(), "endpoint": data.get("endpoint") or None}
 
     def login():
         from anki_sync import SyncAuth

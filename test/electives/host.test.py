@@ -121,6 +121,16 @@ class HostTest(unittest.TestCase):
             self.run_host()
         self.assertEqual(self.operations(), ["hello"])
 
+    def test_empty_key_never_takes_a_job(self):
+        for content in ['{"hkey": ""}', '{"hkey": " "}', '{"hkey": null}']:
+            (self.folder / "key.json").write_text(content)
+            with self.assertRaises(RuntimeError, msg=content):
+                self.run_host()
+        (self.folder / "host.toml").write_text(f'url = "{URL}"\n[electives.anki]\ndeck = "Practice"\nallow_add = true\n')
+        with patch.dict(os.environ, {"ANKIWEB_SYNC_KEY": " "}), self.assertRaises(RuntimeError):
+            self.run_host()
+        self.assertEqual(self.operations(), ["hello"] * 4)
+
     def test_read_only_by_default(self):
         self.config(anki="")
         self.run_host("--check-in")
