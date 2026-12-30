@@ -19,7 +19,7 @@ export function navLinks(active) {
   const mainLinks = items
     .map(([href, label, key]) => `<a data-section="${label}" href="${href}" class="${normalized === key ? "active" : ""}">${label}</a>`)
     .join("");
-  const adminLink = `<span class="nav-sep" aria-hidden="true"></span><a data-section="Admin" href="/audit" class="gear${normalized === "/admin" ? " active" : ""}" title="Admin: Audit, Clients &amp; Usage" aria-label="Admin (Audit, Clients &amp; Usage)">${GEAR_SVG}</a>`;
+  const adminLink = `<span class="nav-sep" aria-hidden="true"></span><a data-section="Admin" href="/audit" class="gear${normalized === "/admin" ? " active" : ""}" title="Admin settings" aria-label="Admin (Audit, Clients, Electives &amp; Usage)">${GEAR_SVG}</a>`;
   return `<nav class="top" aria-label="Main">${mainLinks}${adminLink}</nav>
   <script>
     (() => {

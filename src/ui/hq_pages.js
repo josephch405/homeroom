@@ -402,11 +402,12 @@ function workTabs(active, { loopsBadge = "" } = {}) {
   );
 }
 
-function adminTabs(active) {
+export function adminTabs(active) {
   return renderSubtabs(
     [
       { href: "/audit", label: "Audit Log" },
       { href: "/clients", label: "Clients & Tokens" },
+      { href: "/electives", label: "Electives" },
       { href: "/usage", label: "Usage" },
     ],
     active,
@@ -886,7 +887,7 @@ export function renderAuditPage({ site = DEFAULT_SITE, email, entries }) {
           </details>
         </div>
         <div class="actions">
-          <button class="danger" ${a.reverted_by_id || ["api_client", "artifact", "oauth_policy", "oauth_grant", "work_claim", "memory_link", "pinned_shortcuts"].includes(a.entity_type) ? "disabled" : ""}
+          <button class="danger" ${a.reverted_by_id || ["api_client", "artifact", "oauth_policy", "oauth_grant", "work_claim", "memory_link", "pinned_shortcuts", "elective"].includes(a.entity_type) ? "disabled" : ""}
             onclick="hqPost('/ui/api/audit/revert', { audit_id: '${esc(a.id)}', reason: 'Dashboard revert' })">Revert</button>
         </div>
       </div>`,

@@ -8,6 +8,7 @@
 // so this module stays 100% pure Web APIs (runnable directly in Node 24 unit tests).
 
 import { countNavigation, navigationUsage } from "./core/navigation.js";
+import { electivePage, ownerAction } from "./electives/dashboard.js";
 import { handleApiRequest } from "./api.js";
 import { getArtifactData, getArtifactHtml, getArtifactMeta, listArtifacts } from "./artifacts.js";
 import { requireAccessUser } from "./auth.js";
@@ -192,6 +193,10 @@ export function createHqHandler(deps = {}) {
     if (pathname === "/admin" || pathname === "/admin/") {
       if (request.method !== "GET") return textResponse("Method not allowed", 405, { Allow: "GET" });
       return redirect("/audit");
+    }
+
+    if (pathname === "/electives" || pathname.startsWith("/electives/")) {
+      return electivePage({ env, request, pathname, site, email: auth.principal.email, now: now() });
     }
 
     // Hub index
@@ -508,6 +513,9 @@ export function createHqHandler(deps = {}) {
 
       const svc = hqService();
       try {
+        if (pathname.startsWith("/ui/api/electives/")) {
+          return await ownerAction(env, pathname, body, { ...humanCtx, now: now() });
+        }
         switch (pathname) {
           case "/ui/api/navigation":
             return await countNavigation(env.DB, body.section, now())

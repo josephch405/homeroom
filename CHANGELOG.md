@@ -4,6 +4,12 @@ Every release is a git tag with an entry here. Entries say what you need to do w
 
 Released migrations are never renamed or edited, because D1 tracks them by file name.
 
+## v0.10.0 (unreleased)
+
+**Electives** adds optional tools to an existing MCP connection. Open the dashboard gear and select **Electives**. The first integration prepares cards for one Anki deck. Review cards on your phone, import them on desktop or opt into a private GitHub Actions workflow for automatic delivery. See [Electives](docs/electives.md) for the setup and developer example.
+
+**Upgrading** requires the additive D1 migration `0012_electives.sql`. No tools or schedules turn on by default. A clone includes Anki in the catalog. Package users can add `anki` from `homeroom/electives` to their portal list. Existing deployments keep their current portal lists.
+
 ## v0.9.0 (2026-12-29)
 
 **Tasks can have subtasks, and ideas can wait in a backlog.**

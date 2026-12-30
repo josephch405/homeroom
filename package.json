@@ -1,6 +1,6 @@
 {
   "name": "homeroom",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -25,6 +25,7 @@
   },
   "exports": {
     ".": "./src/homeroom.js",
+    "./electives": "./src/electives/index.js",
     "./portal": "./src/portal.js",
     "./testing": "./test/testing.mjs",
     "./package.json": "./package.json"

@@ -11,6 +11,7 @@ import { createHqService } from "./core/service.js";
 import { resolveHqConfig } from "./config.js";
 import { defaultPinnedShortcuts, enabledPortals } from "./portals/registry.js";
 import { baseUrl } from "./security.js";
+import { installations } from "./electives/store.js";
 import { VERSION } from "./version.js";
 import {
   ARTIFACT_FILE_PREFIX,
@@ -904,19 +905,26 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
 
   // ── Optional portal tools (only portals this deployment enabled; see src/portals/registry.js) ─
   for (const portal of enabledPortals(env)) {
-    portal.registerMcpTools?.(server, env, { wrapTool, getPolicy, readOnly, mutating, nowMs });
+    portal.registerMcpTools?.(server, env, { wrapTool, getPolicy, readOnly, mutating, nowMs, actor, origin, installations: authMeta.installations });
   }
 
   return server;
 }
 
+// Resolve the installed set for each authenticated request, including tools/list.
+// Each call also checks the installation id in case a client kept an old tool.
+export async function requestServer(env, props, origin, authMeta = {}) {
+  return buildHqMcpServer(env, props, origin, { ...authMeta, installations: await installations(env) });
+}
+
 export const mcpApiHandler = {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     // OAuthProvider already validated the token and populated ctx.props and ctx.auth.
     const props = ctx?.props ?? {};
     const grantId = extractGrantId(ctx);
     const origin = baseUrl(env, request);
-    const handler = createMcpHandler(() => buildHqMcpServer(env, props, origin, { grantId }), {
+    const server = await requestServer(env, props, origin, { grantId });
+    const handler = createMcpHandler(() => server, {
       route: "/mcp",
       corsOptions: false,
     });
