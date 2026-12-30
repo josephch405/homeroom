@@ -118,7 +118,7 @@ describe("Artifact map tile proxy (/artifacts/_tiles)", () => {
       upstreamCalls[0].url,
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/12/1751/3429",
     );
-    assert.equal(upstreamCalls[0].init.redirect, "error");
+    assert.equal(upstreamCalls[0].init.redirect, "manual");
     assert.equal(cache.puts, 1);
 
     // Second request hits edge cache without touching upstream
@@ -186,6 +186,13 @@ describe("Artifact map tile proxy (/artifacts/_tiles)", () => {
     // Pass through 404 for empty ocean / missing coverage tiles
     const missingTile = makeApp({ MAP_TILE_PROVIDERS: "osm" }, () => new Response("Not Found", { status: 404 }));
     assert.equal((await asOwner(missingTile.handler, missingTile.env, "/artifacts/_tiles/osm/2/1/1.png")).status, 404);
+
+    // Reject 3xx redirects without following them (compatible across all Workers compatibility dates)
+    const redirTile = makeApp(
+      { MAP_TILE_PROVIDERS: "osm" },
+      () => new Response(null, { status: 302, headers: { Location: "https://tiles.example.test/elsewhere.png" } }),
+    );
+    assert.equal((await asOwner(redirTile.handler, redirTile.env, "/artifacts/_tiles/osm/2/1/1.png")).status, 502);
 
     // Reject oversized upstream tiles (> 2 MiB) and cancel streaming bodies early without Content-Length
     let chunksPulled = 0;
