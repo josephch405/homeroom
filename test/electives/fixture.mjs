@@ -25,6 +25,8 @@ export function fixture(other = []) {
     method: "POST", headers: { "Content-Length": String(Buffer.byteLength(raw)), ...headers }, body: raw,
   }), env);
   const page = (path, headers = owner) => send(path, headers);
+  const manage = (op, data, headers = {}) => send("/ui/api/connections/" + op, { ...owner, ...headers }, JSON.stringify(data));
+  const post = (token, path, data = {}) => send("/oauth/connections/" + path, { Authorization: "Bearer " + token }, JSON.stringify(data));
   const ui = (op, data = {}, headers = {}, id = "anki") => send("/ui/api/electives/" + id + "/" + op, { ...owner, ...headers },
     JSON.stringify(op === "install" ? data : { installation: row()?.installation, ...data }));
   const tools = async (write = true) => (await requestServer(env, {
@@ -49,7 +51,7 @@ export function fixture(other = []) {
     });
     return send(url, { Authorization: "Bearer " + token }, raw);
   }
-  return { env, page, ui, row, tools, tool, signed, path, send,
+  return { env, page, ui, row, tools, tool, signed, path, send, manage, post,
     github: (op, data = {}, overrides = {}) => signed(path(op), JSON.stringify(data), overrides),
     advance(ms) { now += ms; },
   };

@@ -4,6 +4,14 @@ Every release is a git tag with an entry here. Entries say what you need to do w
 
 Released migrations are never renamed or edited, because D1 tracks them by file name.
 
+## v0.11.0 (unreleased)
+
+**[Connections](docs/connections.md)** let a scheduled container or a long-running host serve several Electives. The owner grants each permission in the dashboard. Trusted Electives can also share declared summaries with a specific installation when the owner allows it.
+
+Anki sends requested cards automatically through a trusted host or the private GitHub workflow. Both can optionally share up to 1,000 recent review answers. An existing synced collection can report reviews without a new login. Refresh the assistant’s tool list to use the new filters on `hq_anki_status`.
+
+**Upgrading** requires migration `0013_elective_connections.sql` before deploying. It adds an empty registry and a revocation trigger. Anki keeps the configured deck. This release removes manual import. An unconnected deck needs setup before it accepts cards. No host, schedule, sharing grant or new MCP tool is enabled by this upgrade.
+
 ## v0.10.0 (unreleased)
 
 **Electives** adds optional tools to an existing MCP connection. Open the dashboard gear and select **Electives**. The first integration prepares cards for one Anki deck. Review cards on your phone, import them on desktop or opt into a private GitHub Actions workflow for automatic delivery. See [Electives](docs/electives.md) for the setup and developer example.

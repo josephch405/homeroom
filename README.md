@@ -177,9 +177,9 @@ Everything personal is configuration, set as `vars` in `wrangler.jsonc`. All of 
 
 ### Electives
 
-Open the gear → **Electives**, type a deck name and select **Install Anki**. Ask a connected assistant to make a card. Review it in the dashboard, then tap to add it in AnkiMobile or download it for desktop. No extra service is required for this flow.
+Open the gear → **Electives**, enter a deck name and select **Install Anki**. [Connect AnkiWeb](docs/electives.md) through a private GitHub Actions workflow or a host you trust. Once the first check passes, ask an assistant to add cards. Sync your Anki app to study them. Review counts and history are opt-in.
 
-[Set up automatic AnkiWeb sync or build another Elective](docs/electives.md). The optional sync workflow uses a private GitHub repository. Nothing runs on a schedule until you configure it.
+Use [Connections](docs/connections.md) to share a server, computer or scheduled container across several Electives. Each gets only the operations you grant. The dashboard keeps working when a host is offline. Homeroom starts no schedule on its own.
 
 ### Portals
 

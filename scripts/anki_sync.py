@@ -12,12 +12,13 @@ import os
 import re
 import subprocess
 import sys
-import time
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib import parse, request
+
+from anki_reports import Blocked, report, target
 
 # The idle workflow check uses only the Python standard library.
 if __name__ != "__main__" or "--check" not in sys.argv:
@@ -28,10 +29,6 @@ if __name__ != "__main__" or "--check" not in sys.argv:
     from genanki import guid_for
 
     set_lang("en_US")
-
-
-class Blocked(Exception):
-    """An enumerated result. No exception text is sent to the dashboard."""
 
 
 class NoRedirect(request.HTTPRedirectHandler):
@@ -110,25 +107,6 @@ def snapshot(auth):
                 col.close()
 
 
-def target(col, name):
-    deck = col.decks.by_name(name)
-    if (not deck or deck["dyn"] or deck["name"] != name or "::" in name
-            or name.casefold() == "default"):
-        raise Blocked("deck_missing")
-    return deck["id"]
-
-
-def report(col, name):
-    since = int((time.time() - 7 * 86400) * 1000)
-    did = target(col, name)
-    n, answers = col.db.first("""
-        SELECT count(DISTINCT c.id), count(r.id)
-          FROM cards c LEFT JOIN revlog r
-            ON c.id=r.cid AND r.id>=? AND r.ease>0 AND r.type IN (0,1,2,3)
-         WHERE coalesce(nullif(c.odid,0), c.did)=?""", since, did)
-    return {"cards": n, "answers_7d": answers}
-
-
 def field(value):
     # Jobs are plain text, never Anki media, executable templates or raw HTML.
     if not isinstance(value, str) or not value.strip() or re.search(
@@ -189,10 +167,11 @@ def process(auth, job, confirm):
     with snapshot(auth) as col:
         if job["kind"] == "probe":
             target(col, job["deck"])
-            basic_model(col)
+            if not job.get("read_only"):
+                basic_model(col)
             result = {"outcome": "verified"}
             if job["stats"]:
-                result["report"] = report(col, job["deck"])
+                result["report"] = report(col, job["deck"], job.get("history"))
             return result
         if job["kind"] != "add" or not 1 <= len(job["cards"]) <= 12:
             raise Blocked("conflict")

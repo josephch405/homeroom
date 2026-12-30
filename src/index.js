@@ -9,6 +9,7 @@
 
 import { countNavigation, navigationUsage } from "./core/navigation.js";
 import { electivePage, ownerAction } from "./electives/dashboard.js";
+import { connectionRequest, manageConnection } from "./electives/connections.js";
 import { handleApiRequest } from "./api.js";
 import { getArtifactData, getArtifactHtml, getArtifactMeta, listArtifacts } from "./artifacts.js";
 import { requireAccessUser } from "./auth.js";
@@ -153,6 +154,7 @@ export function createHqHandler(deps = {}) {
     const hqService = () => createHqService(env.DB, { now: nowIso, config, defaultPins });
 
     // 2. Portal routes that carry their own scoped auth (machine clients that can't do browser Access login).
+    if (pathname.startsWith("/oauth/connections/")) return connectionRequest({ request, env, pathname, now });
     const publicPortalRes = await runPortalHook(env, "handlePublicRoute", { request, env, url, pathname, fetchImpl, now });
     if (publicPortalRes) return publicPortalRes;
 
@@ -513,6 +515,9 @@ export function createHqHandler(deps = {}) {
 
       const svc = hqService();
       try {
+        if (pathname.startsWith("/ui/api/connections/")) {
+          return await manageConnection(env, pathname, body, { ...humanCtx, now: now() });
+        }
         if (pathname.startsWith("/ui/api/electives/")) {
           return await ownerAction(env, pathname, body, { ...humanCtx, now: now() });
         }

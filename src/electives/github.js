@@ -20,7 +20,7 @@ export function githubRoute(id, execute, keys = githubKeys) {
     const token = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") || "")?.[1];
     if (!token) return reject(401);
     const length = Number(request.headers.get("Content-Length"));
-    if (!(length > 0 && length <= 4096)) return reject(413);
+    if (!(length > 0 && length <= (op === "finish" ? 192 * 1024 : 4096))) return reject(413);
     const raw = await request.text();
     if (new TextEncoder().encode(raw).length !== length) return reject(400);
     const time = now();
