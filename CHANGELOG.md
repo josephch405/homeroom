@@ -10,7 +10,7 @@ Released migrations are never renamed or edited, because D1 tracks them by file 
 
 Anki sends requested cards automatically through a trusted host or the private GitHub workflow. Both can optionally share up to 1,000 recent review answers. An existing synced collection can report reviews without a new login. Refresh the assistant’s tool list to use the new filters on `hq_anki_status`.
 
-**Upgrading** requires migration `0013_elective_connections.sql` before deploying. It adds an empty registry and a revocation trigger. Anki keeps the configured deck. This release removes manual import. An unconnected deck needs setup before it accepts cards. No host, schedule, sharing grant or new MCP tool is enabled by this upgrade.
+**Upgrading** requires migration `0013_elective_connections.sql` before deploying. It adds an empty registry and a revocation trigger. Anki keeps the configured deck. This release removes manual import. Cancel any old unsent batches before setting up GitHub. They are never delivered automatically. An unconnected deck needs setup before it accepts cards. No host, schedule, sharing grant or new MCP tool is enabled by this upgrade.
 
 ## v0.10.0 (unreleased)
 
