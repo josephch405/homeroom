@@ -7,7 +7,10 @@ import { ankiView, icon } from "./anki-view.js";
 
 const DAY = 86400000;
 const LEASE = 10 * 60 * 1000;
-const deck = z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._&'’-]*$/u)
+// Some MCP clients reject Unicode property escapes in JSON Schema patterns.
+// Keep this check in the Worker so discovery works across regex engines.
+const deck = z.string().trim().min(1).max(80)
+  .refine(s => /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._&'’-]*$/u.test(s))
   .refine(s => !/^default$/i.test(s) && !/[a-zA-Z0-9_]{24,}/.test(s));
 const plain = limit => z.string().trim().min(1).max(limit).refine(s =>
   !/[\x00-\x09\x0b-\x1f\x7f]|\[(?:sound:|\/?(?:latex|anki:tts|anki:play))|\{\{c\d+::|^[a-z][a-z0-9+.-]*:\/\//i.test(s)
