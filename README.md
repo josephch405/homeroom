@@ -172,7 +172,7 @@ Everything personal is configuration, set as `vars` in `wrangler.jsonc`. All of 
 | `ICON_ALIASES` | JSON map from your slugs to built-in icon names | none |
 | `ARTIFACT_LABELS` | JSON map of short labels for artifact cards | none |
 | `OVERWORLD_REALMS`, `OVERWORLD_LINKS` | Default grouping and links for the overworld dataset | none |
-| `MAP_TILE_PROVIDERS` | Opt-in same-origin XYZ raster map tile proxy for artifacts at `/artifacts/_tiles/:provider/:z/:x/:y` (presets `carto-dark`, `carto-light`, `carto-voyager`, `osm`, or JSON map of custom HTTPS templates; keeps artifact `img-src 'self' data:` strict) | none |
+| `MAP_TILE_PROVIDERS` | Opt-in same-origin XYZ raster map tile proxy for artifacts at `/artifacts/_tiles/:provider/:z/:x/:y` (presets `esri-dark`, `esri-light`, `esri-street`, `esri-imagery`, `osm`, or JSON map of custom HTTPS templates; keeps artifact `img-src 'self' data:` strict) | none |
 
 `src/config.js` documents each one. `wrangler.example.jsonc` has commented examples.
 

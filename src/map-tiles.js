@@ -23,29 +23,37 @@ const EDGE_CACHE_CONTROL = "public, max-age=604800";
 const USER_AGENT = "homeroom-map-tiles/1.0";
 
 export const MAP_TILE_PRESETS = Object.freeze({
-  "carto-dark": Object.freeze({
-    id: "carto-dark",
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-    subdomains: Object.freeze(["a", "b", "c", "d"]),
+  "esri-dark": Object.freeze({
+    id: "esri-dark",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    subdomains: Object.freeze([]),
     min_zoom: 0,
-    max_zoom: 20,
-    attribution: "© OpenStreetMap contributors, © CARTO",
+    max_zoom: 16,
+    attribution: "© Esri, HERE, Garmin, © OpenStreetMap contributors",
   }),
-  "carto-light": Object.freeze({
-    id: "carto-light",
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png",
-    subdomains: Object.freeze(["a", "b", "c", "d"]),
+  "esri-light": Object.freeze({
+    id: "esri-light",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    subdomains: Object.freeze([]),
     min_zoom: 0,
-    max_zoom: 20,
-    attribution: "© OpenStreetMap contributors, © CARTO",
+    max_zoom: 16,
+    attribution: "© Esri, HERE, Garmin, © OpenStreetMap contributors",
   }),
-  "carto-voyager": Object.freeze({
-    id: "carto-voyager",
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png",
-    subdomains: Object.freeze(["a", "b", "c", "d"]),
+  "esri-street": Object.freeze({
+    id: "esri-street",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    subdomains: Object.freeze([]),
     min_zoom: 0,
-    max_zoom: 20,
-    attribution: "© OpenStreetMap contributors, © CARTO",
+    max_zoom: 19,
+    attribution: "© Esri, © OpenStreetMap contributors",
+  }),
+  "esri-imagery": Object.freeze({
+    id: "esri-imagery",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    subdomains: Object.freeze([]),
+    min_zoom: 0,
+    max_zoom: 19,
+    attribution: "© Esri, Maxar, Earthstar Geographics",
   }),
   osm: Object.freeze({
     id: "osm",
