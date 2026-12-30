@@ -4,6 +4,16 @@ Every release is a git tag with an entry here. Entries say what you need to do w
 
 Released migrations are never renamed or edited, because D1 tracks them by file name.
 
+## v0.9.0 (2026-12-29)
+
+**Tasks can have subtasks, and ideas can wait in a backlog.**
+
+- Give a task a `parent_id` and it sits under that task on the Tasks page. The parent shows "3 of 10 done", and its subtasks fold away. One level only.
+- The new `backlog` status keeps an idea out of active lists, the Overview and agent briefs until you move it to the queue. It has its own tab on the Tasks page.
+- The Tasks page loads up to 1000 tasks. It used to stop at 100 of any status, so open ones could go missing.
+
+**Upgrading:** apply migration `0011_task_parents.sql` before deploying. It adds one column. Existing tasks and callers work as before.
+
 ## v0.8.0 (2026-12-29)
 
 **The Overview can open with how your life is going.** Save a memory at `areas/<name>` and it gets a row with a status, where it is heading, the latest outcome, and how recent that is. One sentence at the top sums them up. Open tasks of yours that an area points at appear under "Needs you". The README has the fields.

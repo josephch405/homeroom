@@ -163,9 +163,9 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
     {
       title: "List tasks and deadlines",
       description:
-        "List upcoming deadlines, follow-ups, and tasks across projects. Snoozed tasks (snoozed_until in the future) are hidden from active lists unless include_snoozed=true.",
+        "List upcoming deadlines, follow-ups, and tasks across projects. Ideas nobody has committed to have status 'backlog' and only show up when you ask for that status or 'all'. A subtask names its parent in parent_id. Snoozed tasks (snoozed_until in the future) are hidden from active lists unless include_snoozed=true.",
       inputSchema: z.object({
-        status: z.enum(["open", "waiting", "done", "cancelled", "active", "all"]).optional().describe("Default 'active' (open + waiting)"),
+        status: z.enum(["backlog", "open", "waiting", "done", "cancelled", "active", "all"]).optional().describe("Default 'active' (open + waiting)"),
         project_slug: z.string().optional(),
         owner: z.string().optional(),
         waiting_on: z.string().optional().describe("Filter by waiting_on label (e.g. 'Alex', 'vendor', 'another agent')"),
@@ -427,7 +427,8 @@ export function buildHqMcpServer(env, props = {}, origin = "https://hq.example.c
         timezone: z.string().optional(),
         owner: z.string().optional(),
         priority: z.enum(["low", "normal", "high"]).optional(),
-        status: z.enum(["open", "waiting", "done", "cancelled"]).optional(),
+        status: z.enum(["backlog", "open", "waiting", "done", "cancelled"]).optional().describe("'backlog' keeps an idea out of active lists and briefs until it is set to 'open'"),
+        parent_id: z.string().max(80).optional().describe("Id of the task this is a subtask of. One level only; pass '' to detach"),
         waiting_on: z.string().max(80).optional().describe("Short label for who/what the next move waits on (e.g. 'Alex', 'vendor', 'another agent'; pass '' to clear)"),
         waiting_since: z.string().max(40).optional().describe("Optional ISO date/timestamp (auto-stamped when waiting_on is set)"),
         snoozed_until: z.string().max(40).optional().describe("Optional ISO date/timestamp to hide from active lists/briefs without overwriting due_at (pass '' to unsnooze)"),
