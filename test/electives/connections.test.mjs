@@ -46,6 +46,29 @@ test("migration preserves existing settings and leaves an unconnected deck inact
   assert.match(await (await f.page("/electives/anki")).text(), /Choose how to connect/);
 });
 
+test("an unsent pre-upgrade batch can be canceled and never goes to a new provider", async () => {
+  const f = fixture();
+  f.env.DB = createTestD1({ through: "0012" });
+  await ok(f.ui("install", deck));
+  const job_id = crypto.randomUUID();
+  const row = await load(f.env, "anki");
+  row.state.jobs = [{ job_id, status: "ready_to_import", created_at: new Date(TEST_NOW_MS).toISOString(),
+    count: 1, attempts: 0, cards: batch.cards }];
+  await save(f.env, row, { actor: "example", via: "mcp", action: "add_cards", now: TEST_NOW_MS });
+  f.env.DB.migrateToLatest();
+  const html = await (await f.page("/electives/anki")).text();
+  assert.match(html, /1 card · unsent/);
+  assert.match(html, /Cancel batch/);
+  assert.doesNotMatch(html, /Reykjavík|anki:\/\//);
+  assert.equal((await f.ui("connect", { repo })).status, 409);
+  await ok(f.ui("cancel", { job_id }));
+  assert.doesNotMatch(f.row().state, /Reykjavík/);
+  await ok(f.ui("connect", { repo }));
+  const probe = await ok(f.github("poll"));
+  await ok(f.github("finish", { ...lease(probe), outcome: "verified" }));
+  assert.equal(await ok(f.github("poll")), null);
+});
+
 test("connections require an owner, same origin and separate revocable credentials", async () => {
   const f = fixture();
   assert.equal((await f.page("/electives/connections", {})).status, 401);

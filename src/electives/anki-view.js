@@ -59,8 +59,9 @@ jobs:
 }
 
 function batch(job) {
-  return `<div class="line rule"><span>${job.count} ${job.count === 1 ? "card" : "cards"} · ${esc(job.status)}</span>
-    ${job.status === "queued" ? `<form data-action="cancel" data-confirm="Cancel this queued batch?">
+  const label = job.status === "queued" || job.status === "running" ? job.status : "unsent";
+  return `<div class="line rule"><span>${job.count} ${job.count === 1 ? "card" : "cards"} · ${label}</span>
+    ${job.status !== "running" ? `<form data-action="cancel" data-confirm="Cancel this batch and discard its pending cards?">
       <input type="hidden" name="job_id" value="${esc(job.job_id)}"><button>Cancel batch</button></form>` : ""}
   </div>`;
 }

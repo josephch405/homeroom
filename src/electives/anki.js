@@ -225,7 +225,9 @@ publish_reviews(col, "Your deck name")</pre>
       name: "cancel", inputSchema: z.strictObject({ job_id: uuid }),
       run({ state, now }, { job_id }) {
         const job = activeJobs(delivery(state), now).find(j => j.job_id === job_id);
-        if (job?.status !== "queued") fail("closed", "This batch is no longer waiting.", 409);
+        // Unsent batches from older installations can be canceled but never
+        // promoted to automatic delivery. A leased batch cannot be recalled.
+        if (!job?.cards || job.status === "running") fail("closed", "This batch is no longer waiting.", 409);
         settle(job, "discarded", now);
       },
     },
@@ -238,7 +240,7 @@ publish_reviews(col, "Your deck name")</pre>
       }),
       run({ state, now }, { repo, stats, history }) {
         if (state.cloud || state.connection || activeJobs(state, now).some(j => j.cards))
-          fail("pending", "Finish existing batches or disconnect first.", 409);
+          fail("pending", "Cancel unsent batches or disconnect first.", 409);
         state.cloud = { connection: crypto.randomUUID(), repo, ready: false, stats: !!(stats || history), history: !!history };
       },
     },
