@@ -36,11 +36,11 @@ export async function load(env, id, installation) {
 
 // The audit and the conditional write commit together. Never copy settings,
 // inputs or results to the audit log. Never auto-replay an external action.
-async function commit(db, statement, row, { actor, via, action, now }) {
+export async function commit(db, statement, row, { actor, via, action, now }, entity = "elective") {
   const audit = db.prepare(`INSERT INTO audit_log
     (id, actor, via, action, entity_type, entity_id, created_at)
-    SELECT ?, ?, ?, ?, 'elective', ?, ? WHERE changes() = 1`)
-    .bind(newId("aud"), cleanActor(actor), via, action, row.id, new Date(now).toISOString());
+    SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1`)
+    .bind(newId("aud"), cleanActor(actor), via, action, entity, row.id, new Date(now).toISOString());
   const [write] = await db.batch([statement, audit]);
   if (!write.meta.changes) throw new HqValidationError("changed", "This Elective changed. Refresh the page or check its status.", 409);
 }
@@ -63,7 +63,11 @@ export async function save(env, row, context) {
   if (new TextEncoder().encode(state).length > 512 * 1024) {
     throw new HqValidationError("full", "Finish pending requests before adding more.", 429);
   }
-  const statement = env.DB.prepare("UPDATE electives SET state = ?, revision = revision + 1 WHERE id = ? AND installation = ? AND revision = ?")
-    .bind(state, row.id, row.installation, row.revision);
+  // Check first attachment atomically, even if the host was revoked while
+  // the owner form was being submitted.
+  const host = row.state.connection?.id;
+  const condition = host ? " AND EXISTS (SELECT 1 FROM elective_connections WHERE id=?)" : "";
+  const statement = env.DB.prepare("UPDATE electives SET state = ?, revision = revision + 1 WHERE id = ? AND installation = ? AND revision = ?" + condition)
+    .bind(state, row.id, row.installation, row.revision, ...(host ? [host] : []));
   await commit(env.DB, statement, row, context);
 }

@@ -29,7 +29,13 @@ test("owner install, tool discovery, cleanup, stale clients and reinstallation",
   assert.ok(stale.hq_anki_status && stale.hq_anki_add_cards);
   assert.equal(stale.hq_anki_status.annotations.readOnlyHint, true);
   const installation = f.row().installation;
-  await f.tool("add_cards", batch);
+  await assert.rejects(f.tool("add_cards", batch), /setup_pending/);
+  assert.equal((await f.tool("status")).can_add, false);
+  assert.equal((await f.tool("status")).mode, "setup_required");
+  const setup = await (await f.page("/electives/anki")).text();
+  assert.match(setup, /Finish setup/);
+  assert.match(setup, /Use GitHub Actions/);
+  assert.doesNotMatch(setup, /Add in AnkiMobile|Download for desktop|Ask your assistant/);
   await response(await f.ui("remove"));
   assert.equal(f.row(), undefined);
   assert.equal((await f.tools()).hq_anki_add_cards, undefined);
@@ -38,7 +44,7 @@ test("owner install, tool discovery, cleanup, stale clients and reinstallation",
   assert.equal((await stale.hq_anki_add_cards.handler(batch)).isError, true);
   assert.equal((await f.tool("status")).jobs.length, 0);
   const audit = f.env.DB.query("SELECT * FROM audit_log");
-  assert.deepEqual(audit.map(a => a.action), ["install", "add_cards", "remove", "install"]);
+  assert.deepEqual(audit.map(a => a.action), ["install", "remove", "install"]);
   assert.doesNotMatch(JSON.stringify(audit), /Reykjavík|Practice/);
 });
 
@@ -53,7 +59,7 @@ test("Anki publishes portable deck schemas and enforces Unicode names at runtime
     assert.equal(schema.properties.deck.maxLength, 80);
   }
   assert.deepEqual((await f.tool("status", { deck })).decks, [deck]);
-  assert.equal((await f.tool("add_cards", { ...batch, deck })).status, "ready_to_import");
+  await assert.rejects(f.tool("add_cards", { ...batch, deck }), /setup_pending/);
   for (const invalid of ["*bad", "A::B", "Default"]) {
     await assert.rejects(f.tool("status", { deck: invalid }), /invalid_input/);
     await assert.rejects(f.tool("add_cards", { ...batch, deck: invalid }), /invalid_input/);
@@ -78,9 +84,9 @@ test("second Elective can run inside the Worker with no Anki or workflow depende
   setPortals([]);
 });
 
-test("manual cards respect write policy, content guards, one deck and idempotency", async () => {
+test("automatic cards respect write policy, content guards, one deck and idempotency", async () => {
   const f = fixture();
-  await response(await f.ui("install", options));
+  await cloud(f, false);
   await assert.rejects(f.tool("add_cards", batch, false), /Insufficient scope/);
   await assert.rejects(f.tool("add_cards", { ...batch, deck: "Geography" }), /deck_denied/);
   for (const front of ["journal/entry", "x".repeat(401), "Bearer " + "x".repeat(36),
@@ -90,32 +96,36 @@ test("manual cards respect write policy, content guards, one deck and idempotenc
   await assert.rejects(f.tool("add_cards", { ...batch, command: "unexpected" }), /invalid_input/);
   await assert.rejects(f.tool("add_cards", { ...options, cards: [...batch.cards, ...batch.cards] }), /duplicate_front/);
   const j = await f.tool("add_cards", batch);
-  assert.equal(j.status, "ready_to_import");
+  assert.equal(j.status, "queued");
   assert.deepEqual(await f.tool("add_cards", batch), j);
   assert.equal(j.url, origin + "/electives/anki");
   assert.equal((await f.ui("connect", { repo })).status, 409);
-  assert.equal((await f.ui("finish", { job_id: j.job_id, result: "verified" })).status, 400);
-  await response(await f.ui("finish", { job_id: j.job_id, result: "owner_confirmed" }));
-  const status = await f.tool("status", {}, false);
-  assert.equal(status.jobs[0].status, "owner_confirmed");
-  assert.doesNotMatch(f.row().state + JSON.stringify(status), /Reykjavík/);
+  assert.equal((await f.ui("cancel", { job_id: j.job_id }, { Origin: "https://other.test" })).status, 403);
+  await response(await f.ui("cancel", { job_id: j.job_id }));
+  assert.equal((await f.tool("status", {}, false)).jobs[0].status, "discarded");
+  assert.equal(await response(await f.github("poll")), null);
+  assert.doesNotMatch(f.row().state, /Reykjavík/);
 });
 
-test("AnkiMobile and desktop export preserve text without creating extra fields or HTML", async () => {
+test("a signed cloud workflow can report opt-in history without a permanent host", async () => {
   const f = fixture();
   await response(await f.ui("install", options));
-  const text = { front: "#question & 日本語", back: "<b>word</b>\n' &deck=Other" };
-  await f.tool("add_cards", { ...options, cards: [text] });
-  const html = await (await f.page("/electives/anki")).text();
-  assert.doesNotMatch(html, /<b>word/);
-  const url = new URL(html.match(/href="(anki:[^"]+)"/)[1].replaceAll("&amp;", "&"));
-  assert.equal(url.searchParams.get("deck"), "Practice");
-  assert.equal(url.searchParams.get("fldFront"), "#question &amp; 日本語");
-  assert.equal(url.searchParams.get("fldBack"), "&lt;b&gt;word&lt;/b&gt;<br>&#39; &amp;deck=Other");
-  assert.deepEqual(url.searchParams.getAll("deck"), ["Practice"]);
-  const file = decodeURIComponent(html.match(/data:text\/plain;charset=utf-8,([^"]+)/)[1]);
-  assert.match(file, /#deck:Practice\n#columns:Front\tBack\n&#35;question &amp; 日本語\t/);
-  assert.equal(file.trim().split("\n").length, 6);
+  await response(await f.ui("connect", { repo, history: "on" }));
+  const { job_id, lease, history, stats } = await response(await f.github("poll"));
+  assert.equal(history, true);
+  assert.equal(stats, true);
+  const events = Array.from({ length: 1000 }, (_, i) => ({
+    card_id: "123", at_ms: 1000000 - i, rating: 3, kind: 1, duration_ms: 400,
+  }));
+  const report = { cards: 2, answers_7d: 0, history: { events, truncated: true } };
+  await response(await f.github("finish", { job_id, lease, outcome: "verified", report }));
+  const status = await f.tool("status", { limit: 3 });
+  assert.equal(status.can_add, true);
+  assert.deepEqual(status.history.events, events.slice(0, 3));
+  assert.equal(status.history.truncated, true);
+  await response(await f.ui("disconnect"));
+  assert.equal((await f.tool("status")).history, undefined);
+  await assert.rejects(f.tool("add_cards", batch), /setup_pending/);
 });
 
 test("workflow identity and exact operation are checked before data leaves the dashboard", async () => {
@@ -194,7 +204,7 @@ test("only one runner gets the batch and a stale or revoked lease cannot authori
 
 test("pending text is retired on the next write after a week", async () => {
   const f = fixture();
-  await response(await f.ui("install", options));
+  await cloud(f, false);
   await f.tool("add_cards", batch);
   f.advance(8 * 86400000);
   const result = await f.tool("status");

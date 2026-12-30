@@ -13,8 +13,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import anki_sync as runner
+import anki_connection
+from homeroom_connection import Connection
 from anki.collection import Collection
-from anki.collection import ImportCsvRequest, SyncOutput
+from anki.collection import SyncOutput
 
 
 def test_sync(tmp, endpoint, password):
@@ -26,6 +28,12 @@ def test_sync(tmp, endpoint, password):
         note = seed.new_note(basic)
         note["Front"], note["Back"] = "Preexisting " + name, "original"
         seed.add_note(note, seed.decks.id(name))
+    # Fixed dates older than the seven-day aggregate window. Include a manual
+    # action and a second deck to exercise the history filter.
+    for i, (deck, rating, kind) in enumerate([("Practice", 2, 1), ("Practice", 0, 4), ("Other::Demo", 3, 1)]):
+        cid = seed.db.scalar("SELECT id FROM cards WHERE did=?", seed.decks.id(deck))
+        seed.db.execute("INSERT INTO revlog VALUES (?,?,-1,?,1,0,2500,700,?)",
+                        1600000000000 + i, cid, rating, kind)
     seed.close_for_full_sync()
     # Only bootstrap the test fixture, never an external collection.
     assert auth.endpoint.startswith("http://127.0.0.1:")
@@ -80,16 +88,6 @@ def test_sync(tmp, endpoint, password):
 
     if len(sys.argv) == 2:
         assert sys.argv[1].startswith("http://127.0.0.1:")
-        file = Path(tmp) / "import.txt"
-        file.write_text(sys.stdin.read(), encoding="utf-8")
-        desktop = Collection(str(Path(tmp) / "desktop.anki2"))
-        did = desktop.decks.id("Practice")
-        meta = desktop.get_csv_metadata(str(file), None)
-        desktop.import_csv(ImportCsvRequest(path=str(file), metadata=meta))
-        assert desktop.db.scalar("SELECT did FROM cards") == did
-        assert desktop.db.scalar("SELECT flds FROM notes") == "City in Iceland?\x1fReykjavík"
-        desktop.close()
-
         def transport(op, data):
             msg = request.Request(sys.argv[1] + "/" + op, data=json.dumps(data).encode())
             with request.urlopen(msg, timeout=10) as response:
@@ -103,6 +101,32 @@ def test_sync(tmp, endpoint, password):
         with runner.snapshot(auth) as col:
             assert col.note_count() == 5
             assert "City in Iceland?\x1fReykjavík" in col.db.list("SELECT flds FROM notes")
+            # Borrowing a collection cannot call sync or offer uploads.
+            offered, read = anki_connection.adapter("Practice", collection=col)
+            assert "add" not in offered
+            reports = []
+            jobs = iter([{"kind": "probe", "stats": True, "history": True, "deck": "Practice",
+                          "job_id": "test", "lease": "test"}, None])
+            def local(op, data):
+                if op == "poll":
+                    return next(jobs)
+                assert op == "finish"
+                reports.append(data)
+            with patch.object(Collection, "sync_collection", side_effect=sentinel):
+                read(local, {"history"})
+            assert len(reports[0]["report"]["history"]["events"]) == 1
+            assert "Preexisting" not in json.dumps(reports)
+
+        host = Connection()
+        host._base = sys.argv[1] + "/oauth/connections/"  # disposable local test server
+        adapters = {"anki": anki_connection.adapter("Practice", auth=auth, allow_add=True)}
+        assert host.run(adapters) == 0  # first check-in
+        assert host.run(adapters) == 1  # probe and automatic delivery
+        assert host.run(adapters) == 1  # replay
+        with runner.snapshot(auth) as col:
+            assert col.note_count() == 6
+            assert "New card\x1fExample" in col.db.list("SELECT flds FROM notes")
+        print("Connection report, review isolation and automatic delivery passed.")
     print("Local Anki sync, replay, conflict, aggregate counts and full-upload refusal passed.")
 
 

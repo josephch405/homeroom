@@ -50,7 +50,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/anki"
           "$RUNNER_TEMP/anki/bin/python" -m pip install --only-binary=:all: anki==26.11 genanki==0.13.1
-      - name: Sync approved cards
+      - name: Sync requested cards
         if: steps.pending.outputs.work == 'true'
         env:
           ANKIWEB_SYNC_KEY: \${{ secrets.ANKIWEB_SYNC_KEY }}
@@ -58,31 +58,20 @@ jobs:
 `;
 }
 
-const field = s => esc(s).replaceAll("\n", "<br>");
-function mobile(deck, { front, back }) {
-  return "anki://x-callback-url/addnote?type=Basic&deck=" + encodeURIComponent(deck) +
-    "&fldFront=" + encodeURIComponent(field(front)) + "&fldBack=" + encodeURIComponent(field(back));
+function batch(job) {
+  return `<div class="line rule"><span>${job.count} ${job.count === 1 ? "card" : "cards"} · ${esc(job.status)}</span>
+    ${job.status === "queued" ? `<form data-action="cancel" data-confirm="Cancel this queued batch?">
+      <input type="hidden" name="job_id" value="${esc(job.job_id)}"><button>Cancel batch</button></form>` : ""}
+  </div>`;
 }
 
-function download(deck, cards) {
-  const rows = ["#separator:tab", "#html:true", "#notetype:Basic", "#deck:" + deck, "#columns:Front\tBack"];
-  for (const { front, back } of cards)
-    rows.push(field(front).replace(/^#/, "&#35;") + "\t" + field(back));
-  return "data:text/plain;charset=utf-8," + encodeURIComponent(rows.join("\n") + "\n");
-}
-
-function batch(deck, job) {
-  const manual = job.status === "ready_to_import";
-  const done = (result, label) => `<form data-action="finish" ${result === "discarded" ? 'data-confirm="Discard these pending cards? A sync already in progress may still finish."' : ""}>
-    <input type="hidden" name="job_id" value="${job.job_id}"><input type="hidden" name="result" value="${result}">
-    <button>${label}</button></form>`;
-  return `<div class="intro rule"><div class="line"><h3>${job.count} ${job.count === 1 ? "card" : "cards"}</h3>
-    <span class="pill">${manual ? "For review" : esc(job.status)}</span></div>
-    ${job.cards.map(c => `<div class="sample"><div class="cue"><strong>${esc(c.front)}</strong></div>
-      <div class="cue muted">${esc(c.back)}</div>${manual ? `<a class="btn mobile-add" href="${esc(mobile(deck, c))}">Add in AnkiMobile</a>` : ""}</div>`).join("")}
-    ${manual ? `<p class="note">Tap once per card on iPhone or iPad. Confirm after you see the cards in Anki. For desktop imports, choose to ignore existing notes.</p>` : ""}
-    <div class="actions">${manual ? `<a class="btn" download="anki-cards.txt" href="${esc(download(deck, job.cards))}">Download for desktop</a>${done("owner_confirmed", job.count === 1 ? "I added this card" : "I added these cards")}` : ""}
-      ${done("discarded", "Discard")}</div></div>`;
+function report(c, now) {
+  const r = c?.report;
+  if (!r) return "";
+  const total = r.history?.events.length;
+  return `<div class="intro sample"><div>${r.cards} ${r.cards === 1 ? "card" : "cards"} · ${r.answers_7d} ${r.answers_7d === 1 ? "answer" : "answers"} in the past 7 days</div>
+    <div class="note">${now - Date.parse(r.as_of) >= 2 * 86400000 ? "Out of date · " : ""}Report received ${esc(r.as_of.slice(0, 16).replace("T", " "))} UTC</div>
+    ${r.history ? `<div class="note">${r.history.truncated ? "Latest " : ""}${total} individual ${total === 1 ? "answer" : "answers"} available to assistants</div>` : ""}</div>`;
 }
 
 function githubSetup(c, origin) {
@@ -120,24 +109,34 @@ function githubSetup(c, origin) {
     </form></div>`;
 }
 
-export function ankiView({ settings: { deck }, state, origin }, jobs) {
+export function ankiView({ settings: { deck }, state, origin, now, defaultRepo = "" }, jobs) {
   const pending = jobs.filter(j => j.cards);
   const recent = jobs.filter(j => !j.cards).slice(-4).reverse();
-  const mode = state.cloud ? state.cloud.ready ? "Automatic" : "Setup pending" : "Review in HQ";
+  const c = state.cloud || state.connection?.data.cloud;
+  const mode = !c ? "Connect AnkiWeb" : !c.ready ? "Waiting for sync" : c.deliver === false ? "Read only" : "Automatic";
   return `<div class="line"><div><div class="kicker">Deck</div><h3>${esc(deck)}</h3></div><span class="pill">${mode}</span></div>
-    ${!jobs.length && !state.cloud ? `<div class="intro sample"><strong>Try it in your assistant</strong>
-      <div>“Make one Anki card about the capital of Iceland for my ${esc(deck)} deck.”</div>
-      <div class="note">Refresh your assistant’s tools if needed. Return here to review the card.</div><div><a href="/electives/anki">Check for cards</a></div></div>` : ""}
-    ${pending.map(j => batch(deck, j)).join("")}
+    ${!c ? `<div class="intro"><h3>Choose how to connect</h3>
+      <p class="note">Cards go to AnkiWeb automatically after setup. Any assistant with write access can send plain Basic cards to this deck. No edits or deletions.</p></div>
+      <details class="rule"><summary>Use GitHub Actions · Cloud sync</summary>
+        <p>A private workflow checks for cards every six hours or on demand. Runs use your Actions allowance and may incur charges.</p>
+        <p class="note">The runner downloads a temporary copy of your collection. Its AnkiWeb key has account-wide access. Use a private repository you trust.</p>
+        <form data-action="connect">
+          <label>Private GitHub repository running this deployment<input name="repo" placeholder="owner/repository" value="${esc(defaultRepo)}" required maxlength="170" autocomplete="off"></label>
+          <label class="scope-opt"><input type="checkbox" name="stats">Share card count and seven-day answer count with assistants</label>
+          <label class="scope-opt"><input type="checkbox" name="history">Share counts and up to 1,000 recent ratings, card IDs, times and durations. No note text.</label>
+          <div class="note">You’ll need an AnkiWeb sync key or a one-time sign-in from a computer. You can cancel before enabling sync.</div>
+          <div><button class="primary">Show GitHub setup</button></div>
+        </form></details>` : ""}
+    ${state.connection ? `<div class="line"><div class="note">${c.problem ? "Check the host · " + esc(c.problem.replaceAll("_", " ")) :
+      !c.ready ? "Run the host again to check this deck." : c.deliver ? "Cards go to AnkiWeb on the next host run." : "This host only reports reviews."}</div>
+      <a href="/electives/anki">Refresh</a></div>` : ""}
+    ${c?.ready && c.deliver !== false ? `<div class="intro sample"><strong>Ask your assistant</strong>
+      <div>“Add a card about Iceland’s capital to my ${esc(deck)} deck.”</div>
+      <div class="note">Once delivery is verified, sync your Anki app.</div></div>` : ""}
+    ${report(c, now)}
+    ${pending.map(batch).join("")}
     ${recent.length ? `<div class="intro"><h3>Recent batches</h3>${recent.map(j =>
       `<div class="line note"><span>${esc(j.finished_at.slice(0, 10))} · ${j.count} ${j.count === 1 ? "card" : "cards"}</span>
        <span>${esc((j.reason || j.status).replaceAll("_", " "))}</span></div>`).join("")}</div>` : ""}
-    ${state.cloud ? githubSetup(state.cloud, origin) : `<details class="rule"><summary>Set up automatic sync <span class="note">· Optional</span></summary>
-      <p>Have cards sent to AnkiWeb while your phone is offline. Sync in AnkiMobile to get them. A private GitHub Actions workflow runs every six hours or on demand. Runs use your GitHub Actions allowance and may incur charges.</p>
-      <p>The runner downloads a temporary copy of your full collection. The AnkiWeb key grants account-wide sync access. The workflow limits additions to this deck. Use a private repository whose code and contributors you trust.</p>
-      ${pending.length ? "<p>Finish or discard the pending cards before connecting.</p>" : `<form data-action="connect">
-        <label>Private GitHub repository running this deployment<input name="repo" placeholder="owner/repository" required maxlength="170" autocomplete="off"></label>
-        <label class="scope-opt"><input type="checkbox" name="stats">Share this deck’s card count and seven-day review count with connected assistants</label>
-        <div class="note">You’ll need the AnkiWeb sync key or a one-time sign-in from a computer. You can cancel before enabling sync.</div><div><button>Show GitHub setup</button></div>
-      </form>`}</details>`}`;
+    ${state.cloud ? githubSetup(state.cloud, origin) : ""}`;
 }
