@@ -12,6 +12,33 @@ The host calls Homeroom over HTTPS. It needs no inbound port. While the host is 
 
 Use one token per independently managed host. Several adapters can run together through one connection. Their list replaces the previous list at each check-in, so give independent jobs separate tokens. A missing permission pauses that binding until the host offers it again or you change the grant.
 
+### Run a computer from one script
+
+`scripts/homeroom_host.py` looks after the connection for a whole computer: the address, the token and the check-in. Each adapter only does its own Elective’s work. Use it when a computer serves more than one Elective, or when you want one scheduled job.
+
+Save the settings as `~/.config/homeroom/host.toml`. They contain no keys.
+
+```toml
+url = "https://hq.example.com"
+quiet = ["22:20-23:00"]  # optional, local time
+
+[electives.anki]
+deck = "Geography"
+allow_add = true  # optional, default false
+key_file = "~/anki/ankiweb_auth.json"  # JSON with hkey and an optional endpoint
+```
+
+Leave out `key_file` to use `ANKIWEB_SYNC_KEY` from the environment. Then run the following once each.
+
+```sh
+uv run scripts/homeroom_host.py --save-token  # asks privately, saves to the system credential store
+uv run scripts/homeroom_host.py --check-in    # tells Homeroom what this computer offers, starts no work
+```
+
+Grant permissions in the dashboard, then schedule `uv run scripts/homeroom_host.py`. Every five minutes is reasonable. A check with nothing waiting makes two small requests and never contacts AnkiWeb. Do not let runs overlap. On a server without a credential store, set `HOMEROOM_CONNECTION_TOKEN` instead of using `--save-token`.
+
+Use `quiet` to stay clear of another job that syncs the same AnkiWeb account. If two syncs collide, a card batch can fail, and failed batches are not retried. Start the range a few minutes early so a run already in progress can finish.
+
 ### Use an existing Anki collection
 
 If your job already syncs Anki, use its open collection. Put `scripts/` from a trusted Homeroom checkout on Python’s import path. For package deployments use `node_modules/homeroom/scripts/`. The read-only integration uses `anki_connection.py`, `anki_reports.py` and `homeroom_connection.py`. It needs no new Anki login or extra sync. After a successful sync, before closing the collection, call the following with your own deck name.
@@ -63,7 +90,7 @@ Anki requests new reports on the first run and on the first check-in at least 20
 
 Use the existing [Elective definition](electives.md#add-another-elective). Add a `worker` with named `permissions`, `start({settings, state, permissions, now})` for initial binding data, and `exchange({settings, state, permissions}, operation, body, now)`. The exchange receives only the binding’s data as `state`. Validate every request against a strict schema and the granted permissions. Keep all pending work inside this state so revocation removes it. Only the owner can bind a host.
 
-The Python `Connection().run(adapters)` takes a mapping from Elective ID to a pair of supported permission keys and a local callback. The callback receives `send(operation, body)` and its granted permissions. Use `poll` for requests, `confirm` to recheck a lease before an external write, and `finish` for a bounded receipt. The adapter owns retry policy, idempotency and validation of external results. See `scripts/anki_connection.py` for the full example. Run only locally installed handlers. Never execute a command or follow a URL supplied in a job.
+The Python `Connection().run(adapters)` takes a mapping from Elective ID to a pair of supported permission keys and a local callback. The callback receives `send(operation, body)` and its granted permissions. Use `poll` for requests, `confirm` to recheck a lease before an external write, and `finish` for a bounded receipt. The adapter owns retry policy, idempotency and validation of external results. See `scripts/anki_connection.py` for the full example. To run an adapter from `homeroom_host.py`, give its module a `configure(options)` function that returns the pair, and add it to `ADAPTERS`. `configure` must work without the adapter’s own login, so a computer can check in before anything is granted. Run only locally installed handlers. Never execute a command or follow a URL supplied in a job.
 
 The connection endpoints are Worker-authenticated POSTs under `/oauth/connections/`. The host token is stored as a digest and grants no dashboard, REST or MCP access. Owner forms remain behind Access and same-origin checks. A host with several grants must be trusted with all of them.
 

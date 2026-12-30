@@ -3,5 +3,6 @@
 !.dev.vars.example
 .wrangler/
 node_modules/
+__pycache__/
 *.log
 .DS_Store

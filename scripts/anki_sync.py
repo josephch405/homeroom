@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 from urllib import parse, request
 
 from anki_reports import Blocked, report, target
+from homeroom_connection import USER_AGENT
 
 # The idle workflow check uses only the Python standard library.
 if __name__ != "__main__" or "--check" not in sys.argv:
@@ -53,7 +54,7 @@ def post(operation, data):
     with opener.open(token_request, timeout=25) as response:
         token = json.load(response)["value"]
     msg = request.Request(url, data=raw, headers={
-        "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        "Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": USER_AGENT})
     with opener.open(msg, timeout=25) as response:
         return json.load(response)
 
