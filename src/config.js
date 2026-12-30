@@ -21,6 +21,10 @@
 //   ARTIFACT_LABELS          { "<artifact slug>": "Short label" } for artifact cards
 //   OVERWORLD_REALMS         { "<project slug>": "<realm>" } default overworld grouping
 //   OVERWORLD_LINKS          [{ a, b, w?, why? }] default overworld links between projects
+//   MAP_TILE_PROVIDERS       Opt-in same-origin XYZ raster tile proxy (/artifacts/_tiles/:provider/:z/:x/:y).
+//                            Preset list ("carto-dark,carto-light,osm") or JSON map of presets/custom HTTPS templates.
+
+import { cleanMapTileProviders } from "./map-tiles.js";
 
 const DEFAULT_ENV_HOSTS = Object.freeze(["desktop", "laptop", "server", "cloud", "other"]);
 const TERM_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
@@ -137,6 +141,7 @@ function build(env) {
     artifactLabels: Object.freeze(cleanLabelMap(env?.ARTIFACT_LABELS)),
     overworldRealms: Object.freeze(cleanStringMap(env?.OVERWORLD_REALMS)),
     overworldLinks: Object.freeze(cleanLinks(env?.OVERWORLD_LINKS)),
+    mapTileProviders: Object.freeze(cleanMapTileProviders(env?.MAP_TILE_PROVIDERS)),
   });
 }
 
