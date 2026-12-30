@@ -4,9 +4,11 @@
 # ///
 """Anki adapter for a scheduled container, a server or an existing collection."""
 import argparse
+import json
 import os
 import sys
 import time
+from pathlib import Path
 from urllib.error import HTTPError
 
 from homeroom_connection import Connection
@@ -14,7 +16,10 @@ from anki_reports import Blocked, report, target
 
 
 def adapter(deck, *, collection=None, auth=None, allow_add=False):
-    """A borrowed collection is read-only. Only an isolated sync can deliver."""
+    """A borrowed collection is read-only. Only an isolated sync can deliver.
+
+    Pass auth as a SyncAuth, or as a function that returns one when a job needs it.
+    """
     if not deck or (collection is None) == (auth is None) or (allow_add and collection is not None):
         raise ValueError("Set a deck and either a collection or a sync login.")
     offered = ["counts", "history"] + (["add"] if allow_add else [])
@@ -44,7 +49,7 @@ def adapter(deck, *, collection=None, auth=None, allow_add=False):
                     result = {"outcome": "verified", "report": report(collection, deck, job.get("history"))}
                 else:
                     from anki_sync import process
-                    result = process(auth, job, confirm)
+                    result = process(auth() if callable(auth) else auth, job, confirm)
             except Blocked as exc:
                 result = {"outcome": exc.args[0]}
             except Exception:
@@ -52,6 +57,31 @@ def adapter(deck, *, collection=None, auth=None, allow_add=False):
             send("finish", {**ticket, **result})
             if result["outcome"] != "verified":
                 raise RuntimeError("Anki operation blocked.")
+    return offered, run
+
+
+def configure(options):
+    """Build the adapter from homeroom_host.py settings. Checking in needs no AnkiWeb key."""
+    allow_add = options.get("allow_add", False)
+    if set(options) - {"deck", "allow_add", "key_file"} or not isinstance(allow_add, bool):
+        raise ValueError("Anki takes deck, allow_add (true or false) and key_file.")
+    key_file = options.get("key_file")
+
+    def saved():
+        if not key_file:
+            return {"hkey": os.environ["ANKIWEB_SYNC_KEY"].strip()}
+        data = json.loads(Path(key_file).expanduser().read_text(encoding="utf-8"))
+        return {"hkey": data["hkey"], "endpoint": data.get("endpoint") or None}
+
+    def login():
+        from anki_sync import SyncAuth
+        return SyncAuth(**saved(), io_timeout_secs=60)
+
+    offered, work = adapter(options["deck"], auth=login, allow_add=allow_add)
+
+    def run(send, granted):
+        saved()  # Fail before taking a job. A failed job is not retried.
+        work(send, granted)
     return offered, run
 
 

@@ -119,7 +119,9 @@ def test_sync(tmp, endpoint, password):
 
         host = Connection()
         host._base = sys.argv[1] + "/oauth/connections/"  # disposable local test server
-        adapters = {"anki": anki_connection.adapter("Practice", auth=auth, allow_add=True)}
+        key = Path(tmp) / "key.json"
+        key.write_text(json.dumps({"hkey": auth.hkey, "endpoint": auth.endpoint}))
+        adapters = {"anki": anki_connection.configure({"deck": "Practice", "allow_add": True, "key_file": str(key)})}
         assert host.run(adapters) == 0  # first check-in
         assert host.run(adapters) == 1  # probe and automatic delivery
         assert host.run(adapters) == 1  # replay
@@ -131,7 +133,7 @@ def test_sync(tmp, endpoint, password):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as folder:
+    with TemporaryDirectory(ignore_cleanup_errors=True) as folder:  # Windows can hold the server files briefly.
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             address = sock.getsockname()
