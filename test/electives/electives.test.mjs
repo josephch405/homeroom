@@ -42,6 +42,24 @@ test("owner install, tool discovery, cleanup, stale clients and reinstallation",
   assert.doesNotMatch(JSON.stringify(audit), /Reykjavík|Practice/);
 });
 
+test("Anki publishes portable deck schemas and enforces Unicode names at runtime", async () => {
+  const f = fixture();
+  const deck = "練習 2";
+  await response(await f.ui("install", { deck }));
+  const tools = await f.tools();
+  for (const tool of [tools.hq_anki_status, tools.hq_anki_add_cards]) {
+    const schema = z.toJSONSchema(tool.inputSchema, { io: "input" });
+    assert.equal(schema.properties.deck.pattern, undefined);
+    assert.equal(schema.properties.deck.maxLength, 80);
+  }
+  assert.deepEqual((await f.tool("status", { deck })).decks, [deck]);
+  assert.equal((await f.tool("add_cards", { ...batch, deck })).status, "ready_to_import");
+  for (const invalid of ["*bad", "A::B", "Default"]) {
+    await assert.rejects(f.tool("status", { deck: invalid }), /invalid_input/);
+    await assert.rejects(f.tool("add_cards", { ...batch, deck: invalid }), /invalid_input/);
+  }
+});
+
 test("second Elective can run inside the Worker with no Anki or workflow dependency", async () => {
   const echo = { id: "sample", title: "Practice", description: "Example", settings: z.strictObject({}),
     actions: [{ name: "show", title: "Display", write: false, description: "Read a value",
