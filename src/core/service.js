@@ -1921,6 +1921,16 @@ export function createHqService(
     return rows.map((t) => hydrateTask(t, nowIso, claimByTaskId.get(t.id) ?? null));
   }
 
+  /** `id` is empty for a task that does not exist yet. */
+  async function assertCanNest(id, parent_id) {
+    const parent = await db.prepare("SELECT id, parent_id FROM tasks WHERE id = ?1").bind(parent_id).first();
+    if (!parent) throw new HqValidationError("not_found", `Parent task "${parent_id}" not found`, 404);
+    const hasSubtasks = id && (await db.prepare("SELECT 1 AS n FROM tasks WHERE parent_id = ?1 LIMIT 1").bind(id).first());
+    if (parent.parent_id || parent.id === id || hasSubtasks) {
+      throw new HqValidationError("invalid_parent", "Tasks nest one level deep: a subtask cannot have subtasks of its own", 400);
+    }
+  }
+
   async function upsertTask(input, ctx) {
     assertSafePayload(input, "$");
     const ts = now();
@@ -1945,15 +1955,7 @@ export function createHqService(
       input.parent_id !== undefined
         ? cleanString(input.parent_id, 80, "parent_id", false) || null
         : existing?.parent_id ?? null;
-    if (parent_id && parent_id !== existing?.parent_id) {
-      const parent = await db.prepare("SELECT id, parent_id FROM tasks WHERE id = ?1").bind(parent_id).first();
-      if (!parent) throw new HqValidationError("not_found", `Parent task "${parent_id}" not found`, 404);
-      const hasSubtasks =
-        existing && (await db.prepare("SELECT 1 AS n FROM tasks WHERE parent_id = ?1 LIMIT 1").bind(existing.id).first());
-      if (parent.parent_id || parent.id === existing?.id || hasSubtasks) {
-        throw new HqValidationError("invalid_parent", "Tasks nest one level deep: a subtask cannot have subtasks of its own", 400);
-      }
-    }
+    if (parent_id && parent_id !== existing?.parent_id) await assertCanNest(existing?.id, parent_id);
 
     const prevWaitingOn = existing?.waiting_on ?? "";
     const waiting_on =
@@ -4092,6 +4094,7 @@ export function createHqService(
               stmt: db.prepare("DELETE FROM tasks WHERE id = ?1").bind(entry.entity_id),
             };
           }
+          if (before.parent_id && before.parent_id !== cur?.parent_id) await assertCanNest(before.id, before.parent_id);
           return {
             current: cur,
             after: before,

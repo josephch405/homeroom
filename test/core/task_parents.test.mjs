@@ -37,6 +37,11 @@ describe("Subtasks and backlog", () => {
     const { audit_id } = await svc.upsertTask({ id: kid.id, parent_id: "" }, AGENT);
     await svc.revertAudit(audit_id, { actor: "Sam", via: "ui", isHuman: true });
     assert.equal((await svc.listTasks({ ids: [kid.id] }))[0].parent_id, trip.id);
+
+    // Not when the tasks were nested the other way round since.
+    const again = await svc.upsertTask({ id: kid.id, parent_id: "" }, AGENT);
+    await save({ id: trip.id, parent_id: kid.id });
+    await assert.rejects(svc.revertAudit(again.audit_id, { actor: "Sam", via: "ui", isHuman: true }), { code: "invalid_parent" });
   });
 
   it("keeps the backlog out of active lists and the brief until it is opened", async () => {
