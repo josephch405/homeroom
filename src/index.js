@@ -395,8 +395,8 @@ export function createHqHandler(deps = {}) {
             viewParam ||
             (statusParam === "done" || statusParam === "cancelled"
               ? "done"
-              : statusParam === "waiting"
-                ? "waiting"
+              : statusParam === "waiting" || statusParam === "backlog"
+                ? statusParam
                 : statusParam === "open" || statusParam === "active"
                   ? "active"
                   : "");
@@ -404,7 +404,7 @@ export function createHqHandler(deps = {}) {
             svc.listTasks({
               status: "all",
               include_snoozed: true,
-              limit: 100,
+              limit: 1000,
             }),
             svc.listProjects().catch(() => []),
             svc.getBrief({ limit: 1 }).catch(() => null),

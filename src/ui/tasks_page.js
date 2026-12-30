@@ -265,6 +265,11 @@ export const TASKS_PAGE_CSS = `
 .tk-row.is-overdue { border-left-color: var(--bad); }
 .tk-row.is-waiting:not(.prio-high):not(.is-overdue) { border-left-color: color-mix(in srgb, var(--warn) 65%, transparent); }
 .tk-row.is-done { opacity: 0.66; }
+.tk-row.is-kid { padding-left: 46px; }
+.tk-fold { padding: 0 4px; border: none; background: transparent; color: var(--fg-3); font-size: 12px; line-height: 1; cursor: pointer; flex-shrink: 0; }
+.tk-fold[aria-expanded="false"] { transform: rotate(-90deg); }
+.tk-progress { display: inline-flex; align-items: center; gap: 6px; }
+.tk-progress progress { width: 64px; height: 5px; accent-color: var(--good); }
 .tk-row.is-done .tk-title { text-decoration: line-through; color: var(--fg-2); }
 .tk-check {
   width: 18px; height: 18px; padding: 0; border-radius: 50%;
@@ -390,19 +395,27 @@ function isClosedTask(t) {
   return t.status === "done" || t.status === "cancelled";
 }
 
+function isBacklogTask(t) {
+  return t.status === "backlog";
+}
+
 function isWaitingTask(t) {
-  return !isClosedTask(t) && (t.status === "waiting" || Boolean((t.waiting_on || "").trim()));
+  return !isClosedTask(t) && !isBacklogTask(t) && (t.status === "waiting" || Boolean((t.waiting_on || "").trim()));
 }
 
 function isSnoozedTask(t) {
-  return !isClosedTask(t) && Boolean(t.is_snoozed);
+  return !isClosedTask(t) && !isBacklogTask(t) && Boolean(t.is_snoozed);
 }
 
 function countLenses(tasks, ownerHandle) {
-  const counts = { mine: 0, waiting: 0, delegated: 0, active: 0, snoozed: 0, done: 0 };
+  const counts = { mine: 0, waiting: 0, delegated: 0, active: 0, backlog: 0, snoozed: 0, done: 0 };
   for (const t of tasks) {
     if (isClosedTask(t)) {
       counts.done += 1;
+      continue;
+    }
+    if (isBacklogTask(t)) {
+      counts.backlog += 1;
       continue;
     }
     if (isSnoozedTask(t)) {
@@ -422,8 +435,9 @@ function filterTasksByLens(tasks, view, ownerHandle, projectFilter) {
     if (projectFilter === "__none__" && t.project_slug) return false;
     if (projectFilter && projectFilter !== "__none__" && t.project_slug !== projectFilter) return false;
     if (view === "done") return isClosedTask(t);
+    if (view === "backlog") return isBacklogTask(t);
     if (view === "snoozed") return isSnoozedTask(t);
-    if (isClosedTask(t) || isSnoozedTask(t)) return false;
+    if (isClosedTask(t) || isBacklogTask(t) || isSnoozedTask(t)) return false;
     if (view === "mine") return (t.owner || "").toLowerCase() === ownerHandle;
     if (view === "waiting") return isWaitingTask(t);
     if (view === "delegated") return (t.owner || "").toLowerCase() !== ownerHandle;
@@ -473,7 +487,7 @@ function renderServerRow(t, { ownerHandle, todayYmd, nowMs }) {
         ${subBits.length ? `<div class="tk-sub">${subBits.join("")}</div>` : ""}
       </div>
       <div class="tk-right">
-        ${!closed ? `<button type="button" class="tk-quick" data-action="snooze-3d" data-id="${esc(t.id)}" title="Snooze 3 days">+3d</button>` : ""}
+        ${!closed && !isBacklogTask(t) ? `<button type="button" class="tk-quick" data-action="snooze-3d" data-id="${esc(t.id)}" title="Snooze 3 days">+3d</button>` : ""}
         ${t.project_slug ? `<button type="button" class="tk-proj" data-action="filter-project" data-project="${esc(t.project_slug)}">/${esc(t.project_slug)}</button>` : ""}
         ${!isOwner && t.owner ? `<span class="tk-owner">${esc(t.owner)}</span>` : ""}
         ${due.dueLabel ? `<span class="tk-due ${esc(due.dueTone)}">${esc(due.dueLabel)}</span>` : ""}
@@ -509,8 +523,8 @@ function buildServerGroups(items, view, { ownerHandle, todayYmd, nowMs }) {
       )
       .join("");
   }
-  if (view === "waiting" || view === "snoozed") {
-    const label = view === "waiting" ? "Waiting on others" : "Snoozed";
+  if (view === "waiting" || view === "snoozed" || view === "backlog") {
+    const label = view === "waiting" ? "Waiting on others" : view === "snoozed" ? "Snoozed" : "Backlog";
     const tone = view === "waiting" ? "warn" : "";
     return `<section class="tk-group" data-group="${view}">
       <button type="button" class="tk-group-head" data-toggle-group="${view}"><span class="tk-gchev">▾</span><span class="tk-gdot ${tone}"></span><span class="tk-glabel">${label}</span><span class="tk-gcnt">${items.length}</span></button>
@@ -578,8 +592,9 @@ function buildTasksClientScript() {
 
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
   const isClosed = (t) => t.status === 'done' || t.status === 'cancelled';
-  const isWaiting = (t) => !isClosed(t) && (t.status === 'waiting' || Boolean((t.waiting_on || '').trim()));
-  const isSnoozed = (t) => !isClosed(t) && Boolean(t.is_snoozed);
+  const isBacklog = (t) => t.status === 'backlog';
+  const isWaiting = (t) => !isClosed(t) && !isBacklog(t) && (t.status === 'waiting' || Boolean((t.waiting_on || '').trim()));
+  const isSnoozed = (t) => !isClosed(t) && !isBacklog(t) && Boolean(t.is_snoozed);
 
   function parseYmd(raw) {
     if (typeof raw !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}/.test(raw)) return null;
@@ -715,9 +730,10 @@ function buildTasksClientScript() {
   }
 
   function getCounts() {
-    const c = { mine: 0, waiting: 0, delegated: 0, active: 0, snoozed: 0, done: 0 };
+    const c = { mine: 0, waiting: 0, delegated: 0, active: 0, backlog: 0, snoozed: 0, done: 0 };
     for (const t of state.tasks) {
       if (isClosed(t)) { c.done++; continue; }
+      if (isBacklog(t)) { c.backlog++; continue; }
       if (isSnoozed(t)) { c.snoozed++; continue; }
       c.active++;
       if ((t.owner || '').toLowerCase() === state.ownerHandle) c.mine++; else c.delegated++;
@@ -732,9 +748,10 @@ function buildTasksClientScript() {
       if (state.project === '__none__' && t.project_slug) return false;
       if (state.project && state.project !== '__none__' && t.project_slug !== state.project) return false;
       if (state.view === 'done') { if (!isClosed(t)) return false; }
+      else if (state.view === 'backlog') { if (!isBacklog(t)) return false; }
       else if (state.view === 'snoozed') { if (!isSnoozed(t)) return false; }
       else {
-        if (isClosed(t) || isSnoozed(t)) return false;
+        if (isClosed(t) || isBacklog(t) || isSnoozed(t)) return false;
         if (state.view === 'mine' && (t.owner || '').toLowerCase() !== state.ownerHandle) return false;
         if (state.view === 'waiting' && !isWaiting(t)) return false;
         if (state.view === 'delegated' && (t.owner || '').toLowerCase() === state.ownerHandle) return false;
@@ -750,20 +767,53 @@ function buildTasksClientScript() {
       : list.sort(sortActive);
   }
 
-  function getOrderedIds(visible) {
-    if (state.view === 'done' || state.view === 'waiting' || state.view === 'snoozed') return visible.map((t) => t.id);
-    if (state.view === 'delegated') {
-      const m = new Map();
-      visible.forEach((t) => { const k = (t.owner || 'unassigned').toLowerCase(); if (!m.has(k)) m.set(k, []); m.get(k).push(t); });
-      return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).flatMap(([, arr]) => arr.map((t) => t.id));
-    }
-    const order = ['overdue', 'week', 'month', 'later', 'anytime'];
-    const map = { overdue: [], week: [], month: [], later: [], anytime: [] };
-    visible.forEach((t) => map[classifyDue(t.due_at).horizon].push(t));
-    return order.flatMap((k) => map[k].map((t) => t.id));
+  // Subtasks go under their parent when both are in view. A family sits where its most urgent member would.
+  function families(list) {
+    const byId = new Map(list.map((t) => [t.id, t]));
+    const fams = new Map();
+    list.forEach((t) => {
+      const p = byId.get(t.parent_id);
+      const head = p && !p.parent_id ? p : t;
+      if (!fams.has(head.id)) fams.set(head.id, { t: head, kids: [], due: t.due_at });
+      if (head !== t) fams.get(head.id).kids.push(t);
+    });
+    return [...fams.values()];
   }
 
-  function renderRow(t) {
+  const isFolded = (id) => state.collapsed.has('sub:' + id);
+  const rowsOf = (f) => isFolded(f.t.id) ? [f.t] : [f.t, ...f.kids];
+
+  function sections(visible) {
+    if (state.view === 'done') return [['done', 'Completed & Cancelled', 'ok', families(visible)]];
+    if (state.view === 'waiting') return [['waiting', 'Waiting on others', 'warn', families(visible)]];
+    if (state.view === 'backlog') return [['backlog', 'Backlog', '', families(visible)]];
+    if (state.view === 'snoozed') return [['snoozed', 'Snoozed', '', families(visible)]];
+    if (state.view === 'delegated') {
+      const byOwner = new Map();
+      visible.forEach((t) => { const k = (t.owner || 'unassigned').toLowerCase(); if (!byOwner.has(k)) byOwner.set(k, []); byOwner.get(k).push(t); });
+      return [...byOwner.entries()]
+        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        .map(([owner, list]) => ['owner:' + owner, owner, 'accent', families(list)]);
+    }
+    const map = { overdue: [], week: [], month: [], later: [], anytime: [] };
+    families(visible).forEach((f) => map[classifyDue(f.due).horizon].push(f));
+    return [
+      ['overdue', 'Overdue', 'bad', map.overdue],
+      ['week', 'Next 7 Days', 'warn', map.week],
+      ['month', 'This Month', '', map.month],
+      ['later', 'Later', '', map.later],
+      ['anytime', 'Anytime', '', map.anytime],
+    ].filter((x) => x[3].length);
+  }
+
+  function getOrderedIds(visible) {
+    return sections(visible).flatMap((x) => x[3]).flatMap(rowsOf).map((t) => t.id);
+  }
+
+  const subtasksOf = (id) => state.tasks.filter((x) => x.parent_id === id && x.status !== 'cancelled');
+
+  function renderRow(t, fam) {
+    const isKid = Boolean(fam) && fam.t !== t;
     const closed = isClosed(t);
     const waiting = isWaiting(t);
     const due = closed ? { dueLabel: fmtShort(t.due_at), dueTone: 'muted', horizon: 'done' } : classifyDue(t.due_at);
@@ -774,11 +824,19 @@ function buildTasksClientScript() {
       !closed && due.horizon === 'overdue' ? 'is-overdue' : '',
       waiting ? 'is-waiting' : '',
       closed ? 'is-done' : '',
+      isKid ? 'is-kid' : '',
       state.selectedId === t.id ? 'is-selected' : '',
       state.focusedId === t.id ? 'is-focused' : '',
     ].filter(Boolean).join(' ');
 
     const subs = [];
+    const all = subtasksOf(t.id);
+    if (all.length) {
+      const done = all.filter(isClosed).length;
+      subs.push('<span class="tk-progress"><progress max="' + all.length + '" value="' + done + '"></progress>' + done + ' of ' + all.length + ' done</span>');
+    }
+    const parent = !isKid && t.parent_id ? state.tasks.find((x) => x.id === t.parent_id) : null;
+    if (parent) subs.push('<span class="tk-parent">in ' + escHtml(parent.title) + '</span>');
     if (waiting && t.waiting_on) {
       const age = waitingAge(t.waiting_since);
       subs.push('<span class="tk-wait">Waiting on ' + escHtml(t.waiting_on) + (age ? ' · ' + escHtml(age) : '') + '</span>');
@@ -792,6 +850,7 @@ function buildTasksClientScript() {
       + '<button type="button" class="tk-check' + (closed ? ' checked' : '') + '" data-action="toggle-done" data-id="' + escHtml(t.id) + '" aria-label="' + (closed ? 'Reopen task' : 'Mark task done') + '" title="' + (closed ? 'Reopen' : 'Mark done') + '">' + CHECK_SVG + '</button>'
       + '<div class="tk-main">'
       + '<div class="tk-title-line">'
+      + (fam && !isKid && fam.kids.length ? '<button type="button" class="tk-fold" data-action="fold" data-id="' + escHtml(t.id) + '" aria-expanded="' + !isFolded(t.id) + '" aria-label="Subtasks">▾</button>' : '')
       + (!closed && t.priority === 'high' ? '<span class="tk-pdot" title="High priority"></span>' : '')
       + '<span class="tk-title">' + escHtml(t.title) + '</span>'
       + (t.details ? '<span class="tk-ico" title="Has details">' + NOTE_SVG + '</span>' : '')
@@ -800,7 +859,8 @@ function buildTasksClientScript() {
       + (subs.length ? '<div class="tk-sub">' + subs.join('') + '</div>' : '')
       + '</div>'
       + '<div class="tk-right">'
-      + (!closed ? '<button type="button" class="tk-quick" data-action="snooze-3d" data-id="' + escHtml(t.id) + '" title="Snooze 3 days">+3d</button>' : '')
+      + (isBacklog(t) ? '<button type="button" class="tk-quick" data-action="queue" data-id="' + escHtml(t.id) + '">Move to queue</button>' : '')
+      + (!closed && !isBacklog(t) ? '<button type="button" class="tk-quick" data-action="snooze-3d" data-id="' + escHtml(t.id) + '" title="Snooze 3 days">+3d</button>' : '')
       + (t.project_slug ? '<button type="button" class="tk-proj" data-action="filter-project" data-project="' + escHtml(t.project_slug) + '">/' + escHtml(t.project_slug) + '</button>' : '')
       + (!isOwner && t.owner ? '<span class="tk-owner">' + escHtml(t.owner) + '</span>' : '')
       + (due.dueLabel ? '<span class="tk-due ' + escHtml(due.dueTone) + '">' + escHtml(due.dueLabel) + '</span>' : '')
@@ -822,30 +882,10 @@ function buildTasksClientScript() {
     const section = (key, label, tone, list) => {
       const col = state.collapsed.has(key) ? ' collapsed' : '';
       return '<section class="tk-group' + col + '" data-group="' + escHtml(key) + '">'
-        + '<button type="button" class="tk-group-head" data-toggle-group="' + escHtml(key) + '"><span class="tk-gchev">▾</span><span class="tk-gdot ' + tone + '"></span><span class="tk-glabel">' + escHtml(label) + '</span><span class="tk-gcnt">' + list.length + '</span></button>'
-        + '<div class="tk-list">' + list.map(renderRow).join('') + '</div></section>';
+        + '<button type="button" class="tk-group-head" data-toggle-group="' + escHtml(key) + '"><span class="tk-gchev">▾</span><span class="tk-gdot ' + tone + '"></span><span class="tk-glabel">' + escHtml(label) + '</span><span class="tk-gcnt">' + list.reduce((n, f) => n + 1 + f.kids.length, 0) + '</span></button>'
+        + '<div class="tk-list">' + list.flatMap((f) => rowsOf(f).map((t) => renderRow(t, f))).join('') + '</div></section>';
     };
-    if (state.view === 'done') { host.innerHTML = section('done', 'Completed & Cancelled', 'ok', visible); return; }
-    if (state.view === 'waiting') { host.innerHTML = section('waiting', 'Waiting on others', 'warn', visible); return; }
-    if (state.view === 'snoozed') { host.innerHTML = section('snoozed', 'Snoozed', '', visible); return; }
-    if (state.view === 'delegated') {
-      const byOwner = new Map();
-      visible.forEach((t) => { const k = (t.owner || 'unassigned').toLowerCase(); if (!byOwner.has(k)) byOwner.set(k, []); byOwner.get(k).push(t); });
-      host.innerHTML = [...byOwner.entries()]
-        .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
-        .map(([owner, list]) => section('owner:' + owner, owner, 'accent', list)).join('');
-      return;
-    }
-    const defs = [
-      ['overdue', 'Overdue', 'bad'],
-      ['week', 'Next 7 Days', 'warn'],
-      ['month', 'This Month', ''],
-      ['later', 'Later', ''],
-      ['anytime', 'Anytime', ''],
-    ];
-    const map = { overdue: [], week: [], month: [], later: [], anytime: [] };
-    visible.forEach((t) => map[classifyDue(t.due_at).horizon].push(t));
-    host.innerHTML = defs.filter(([k]) => map[k].length > 0).map(([k, lbl, tone]) => section(k, lbl, tone, map[k])).join('');
+    host.innerHTML = sections(visible).map((x) => section(...x)).join('');
   }
 
   function renderControls() {
@@ -865,6 +905,7 @@ function buildTasksClientScript() {
         ['waiting', 'Waiting', c.waiting],
         ['delegated', 'Delegated', c.delegated],
         ['active', 'All active', c.active],
+        ['backlog', 'Backlog', c.backlog],
         ...(c.snoozed > 0 || state.view === 'snoozed' ? [['snoozed', 'Snoozed', c.snoozed]] : []),
         ['done', 'Done', c.done],
       ];
@@ -875,7 +916,7 @@ function buildTasksClientScript() {
     }
     const projEl = document.getElementById('tk-projects');
     if (projEl) {
-      const pool = state.tasks.filter((t) => state.view === 'done' ? isClosed(t) : !isClosed(t));
+      const pool = state.tasks.filter((t) => state.view === 'done' ? isClosed(t) : state.view === 'backlog' ? isBacklog(t) : !isClosed(t) && !isBacklog(t));
       const pCounts = new Map();
       let noProj = 0;
       pool.forEach((t) => { if (t.project_slug) pCounts.set(t.project_slug, (pCounts.get(t.project_slug) || 0) + 1); else noProj++; });
@@ -930,12 +971,17 @@ function buildTasksClientScript() {
       const projOpts = ['<option value="">(general / none)</option>']
         .concat(projList.map((p) => '<option value="' + escHtml(p.slug) + '"' + (t.project_slug === p.slug ? ' selected' : '') + '>/' + escHtml(p.slug) + ' — ' + escHtml(p.name) + '</option>'))
         .join('');
+      const canNest = !state.tasks.some((x) => x.parent_id === t.id);
+      const parentOpts = '<option value="">' + (canNest ? '(none)' : '(has subtasks of its own)') + '</option>'
+        + state.tasks.filter((p) => p.id === t.parent_id || (canNest && p.id !== t.id && !p.parent_id && !isClosed(p)))
+          .sort((a, b) => a.title.localeCompare(b.title))
+          .map((p) => '<option value="' + escHtml(p.id) + '"' + (p.id === t.parent_id ? ' selected' : '') + '>' + escHtml(p.title) + '</option>').join('');
       drawer.innerHTML = head + '<div class="tk-drawer-body">'
         + '<form class="hq-form" id="tk-edit-form">'
         + '<label>Title *<input name="title" required value="' + escHtml(t.title) + '"></label>'
         + '<div class="form-row">'
         + '<label>Status<select name="status">'
-        + ['open','waiting','done','cancelled'].map((s) => '<option value="' + s + '"' + (t.status === s ? ' selected' : '') + '>' + s + '</option>').join('')
+        + ['backlog','open','waiting','done','cancelled'].map((s) => '<option value="' + s + '"' + (t.status === s ? ' selected' : '') + '>' + s + '</option>').join('')
         + '</select></label>'
         + '<label>Priority<select name="priority">'
         + ['high','normal','low'].map((p) => '<option value="' + p + '"' + (t.priority === p ? ' selected' : '') + '>' + p + '</option>').join('')
@@ -949,6 +995,7 @@ function buildTasksClientScript() {
         + '<label>Project<select name="project_slug">' + projOpts + '</select></label>'
         + '<label>Snooze Until<input name="snoozed_until" value="' + escHtml(t.snoozed_until || '') + '" placeholder="YYYY-MM-DD"></label>'
         + '</div>'
+        + '<label>Parent Task<select name="parent_id">' + parentOpts + '</select></label>'
         + '<label>Waiting On<input name="waiting_on" value="' + escHtml(t.waiting_on || '') + '" placeholder="Person, vendor, or event"></label>'
         + '<label>Recurrence<input name="recurrence_note" value="' + escHtml(t.recurrence_note || '') + '" placeholder="Optional recurrence note"></label>'
         + '<label>Details &amp; Checklist<textarea name="details" style="min-height:220px">' + escHtml(t.details || '') + '</textarea></label>'
@@ -971,6 +1018,11 @@ function buildTasksClientScript() {
       ['Owner', '<span class="mono">' + escHtml(t.owner || state.ownerHandle) + '</span>'],
       ['Project', t.project_slug ? '<a href="/projects/' + escHtml(t.project_slug) + '">/' + escHtml(t.project_slug) + '</a>' : '<span class="muted">General</span>'],
     ];
+    const link = (x) => '<a href="#' + escHtml(x.id) + '" data-drawer-act="open" data-id="' + escHtml(x.id) + '">' + escHtml(x.title) + '</a>';
+    const parent = t.parent_id ? state.tasks.find((x) => x.id === t.parent_id) : null;
+    if (parent) propRows.push(['Parent', link(parent)]);
+    const kids = subtasksOf(t.id);
+    if (kids.length) propRows.push(['Subtasks', kids.map((k) => '<div>' + (isClosed(k) ? '✓ ' : '○ ') + link(k) + (isBacklog(k) ? ' <span class="muted">backlog</span>' : '') + '</div>').join('')]);
     if (t.waiting_on || t.status === 'waiting') {
       propRows.push(['Waiting on', '<span class="tk-wait">' + escHtml(t.waiting_on || 'waiting') + (waitAge ? ' · ' + escHtml(waitAge) : '') + '</span>']);
     }
@@ -985,10 +1037,11 @@ function buildTasksClientScript() {
     }
 
     const triageBtns = [
-      !closed ? '<button type="button" data-drawer-act="snooze" data-days="3">Snooze +3d</button>' : '',
-      !closed ? '<button type="button" data-drawer-act="snooze" data-days="7">Snooze +1w</button>' : '',
+      !closed ? '<button type="button" data-drawer-act="move" data-status="' + (isBacklog(t) ? 'open">Move to queue' : 'backlog">Move to backlog') + '</button>' : '',
+      !closed && !isBacklog(t) ? '<button type="button" data-drawer-act="snooze" data-days="3">Snooze +3d</button>' : '',
+      !closed && !isBacklog(t) ? '<button type="button" data-drawer-act="snooze" data-days="7">Snooze +1w</button>' : '',
       t.snoozed_until ? '<button type="button" data-drawer-act="unsnooze">Unsnooze</button>' : '',
-      !closed ? '<button type="button" data-drawer-act="set-waiting">' + (isWaiting(t) ? 'Update waiting…' : 'Mark waiting…') + '</button>' : '',
+      !closed && !isBacklog(t) ? '<button type="button" data-drawer-act="set-waiting">' + (isWaiting(t) ? 'Update waiting…' : 'Mark waiting…') + '</button>' : '',
       isWaiting(t) ? '<button type="button" data-drawer-act="clear-waiting">Clear waiting</button>' : '',
       !closed ? '<button type="button" data-drawer-act="cycle-prio">Priority: ' + escHtml(t.priority) + '</button>' : '',
     ].filter(Boolean).join('');
@@ -1104,6 +1157,17 @@ function buildTasksClientScript() {
     patchTask(id, { status: nextStatus }, closed ? 'Task reopened' : 'Marked done', { status: prevStatus });
   }
 
+  function moveTo(id, status) {
+    const t = state.tasks.find((x) => x.id === id);
+    if (t) patchTask(id, { status }, status === 'backlog' ? 'Moved to backlog' : 'Moved to queue', { status: t.status });
+  }
+
+  function toggleCollapsed(k) {
+    if (state.collapsed.has(k)) state.collapsed.delete(k); else state.collapsed.add(k);
+    try { sessionStorage.setItem('hq_tasks_collapsed', JSON.stringify([...state.collapsed])); } catch {}
+    renderGroups(getVisibleTasks());
+  }
+
   function syncUrl() {
     const qs = new URLSearchParams();
     if (state.view && state.view !== (BOOT.defaultView || 'mine')) qs.set('view', state.view);
@@ -1145,10 +1209,7 @@ function buildTasksClientScript() {
   document.getElementById('tk-groups')?.addEventListener('click', (e) => {
     const gh = e.target.closest('button[data-toggle-group]');
     if (gh) {
-      const k = gh.dataset.toggleGroup;
-      if (state.collapsed.has(k)) state.collapsed.delete(k); else state.collapsed.add(k);
-      try { sessionStorage.setItem('hq_tasks_collapsed', JSON.stringify([...state.collapsed])); } catch {}
-      renderGroups(getVisibleTasks());
+      toggleCollapsed(gh.dataset.toggleGroup);
       return;
     }
     const act = e.target.closest('[data-action]');
@@ -1156,6 +1217,8 @@ function buildTasksClientScript() {
       e.stopPropagation();
       const a = act.dataset.action;
       if (a === 'toggle-done') toggleDone(act.dataset.id);
+      else if (a === 'fold') toggleCollapsed('sub:' + act.dataset.id);
+      else if (a === 'queue') moveTo(act.dataset.id, 'open');
       else if (a === 'snooze-3d') {
         const until = addDaysYmd(state.todayYmd, 3);
         const cur = state.tasks.find((x) => x.id === act.dataset.id);
@@ -1186,11 +1249,13 @@ function buildTasksClientScript() {
     const id = state.selectedId;
     const t = id ? state.tasks.find((x) => x.id === id) : null;
     if (act === 'close') { closeDrawer(); return; }
+    if (act === 'open') { e.preventDefault(); openTask(btn.dataset.id); return; }
     if (act === 'prev') { stepFocus(-1); return; }
     if (act === 'next') { stepFocus(1); return; }
     if (act === 'toggle-edit') { state.editMode = !state.editMode; renderDrawer(); return; }
     if (!t) return;
     if (act === 'toggle-done') toggleDone(id);
+    else if (act === 'move') moveTo(id, btn.dataset.status);
     else if (act === 'snooze') {
       const until = addDaysYmd(state.todayYmd, Number(btn.dataset.days) || 3);
       patchTask(id, { snoozed_until: until }, 'Snoozed until ' + fmtShort(until), { snoozed_until: t.snoozed_until || '' });
@@ -1294,7 +1359,7 @@ export function renderTasksView({
   const nowMs = Date.parse(nowIso) || Date.now();
   const counts = countLenses(tasks, ownerHandle);
   const defaultView = counts.mine > 0 ? "mine" : "active";
-  const validViews = new Set(["mine", "waiting", "delegated", "active", "snoozed", "done"]);
+  const validViews = new Set(["mine", "waiting", "delegated", "active", "backlog", "snoozed", "done"]);
   const resolvedView = validViews.has(initialView) ? initialView : defaultView;
 
   const visible = filterTasksByLens(tasks, resolvedView, ownerHandle, initialProject);
@@ -1310,6 +1375,7 @@ export function renderTasksView({
     ["waiting", "Waiting", counts.waiting],
     ["delegated", "Delegated", counts.delegated],
     ["active", "All active", counts.active],
+    ["backlog", "Backlog", counts.backlog],
     ...(counts.snoozed > 0 || resolvedView === "snoozed" ? [["snoozed", "Snoozed", counts.snoozed]] : []),
     ["done", "Done", counts.done],
   ];

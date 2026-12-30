@@ -59,7 +59,7 @@ const REPLY_STATUSES = ["done", "blocked", "question"];
 const MESSAGE_PRIORITIES = ["normal", "urgent"];
 const MESSAGE_STATES = ["open", "acked", "resolved"];
 const TASK_PRIORITIES = ["low", "normal", "high"];
-const TASK_STATUSES = ["open", "waiting", "done", "cancelled"];
+const TASK_STATUSES = ["backlog", "open", "waiting", "done", "cancelled"];
 const MEMORY_CATEGORIES = ["preference", "rule", "person", "fact", "routine", "goal", "event"];
 const MEMORY_SALIENCES = ["pinned", "normal", "low"];
 const MEMORY_LIFECYCLES = ["active", "superseded", "archived"];
@@ -1877,7 +1877,7 @@ export function createHqService(
         binds.push(cleanEnum(status, TASK_STATUSES, "status"));
       }
     }
-    if (!include_snoozed && status !== "all" && status !== "done" && status !== "cancelled") {
+    if (!include_snoozed && status !== "all" && status !== "done" && status !== "cancelled" && status !== "backlog") {
       const idx = binds.length + 1;
       binds.push(nowIso);
       clauses.push(
@@ -1905,7 +1905,7 @@ export function createHqService(
       binds.push(cleanString(due_before, 40, "due_before"));
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-    const lim = clampLimit(limit, 40, 100);
+    const lim = clampLimit(limit, 40, 1000);
     const res = await db
       .prepare(
         `SELECT * FROM tasks ${where}
@@ -1941,6 +1941,20 @@ export function createHqService(
         : existing?.project_slug ?? null;
     if (project_slug) await ensureProjectExists(project_slug);
 
+    const parent_id =
+      input.parent_id !== undefined
+        ? cleanString(input.parent_id, 80, "parent_id", false) || null
+        : existing?.parent_id ?? null;
+    if (parent_id && parent_id !== existing?.parent_id) {
+      const parent = await db.prepare("SELECT id, parent_id FROM tasks WHERE id = ?1").bind(parent_id).first();
+      if (!parent) throw new HqValidationError("not_found", `Parent task "${parent_id}" not found`, 404);
+      const hasSubtasks =
+        existing && (await db.prepare("SELECT 1 AS n FROM tasks WHERE parent_id = ?1 LIMIT 1").bind(existing.id).first());
+      if (parent.parent_id || parent.id === existing?.id || hasSubtasks) {
+        throw new HqValidationError("invalid_parent", "Tasks nest one level deep: a subtask cannot have subtasks of its own", 400);
+      }
+    }
+
     const prevWaitingOn = existing?.waiting_on ?? "";
     const waiting_on =
       input.waiting_on !== undefined
@@ -1962,6 +1976,7 @@ export function createHqService(
     const id = existing ? existing.id : newId("tsk");
     const nextRow = {
       id,
+      parent_id,
       project_slug,
       title: cleanString(input.title ?? existing?.title, 200, "title", true),
       details: cleanString(input.details ?? existing?.details ?? "", 4000, "details", false),
@@ -1986,14 +2001,14 @@ export function createHqService(
     const writeStmt = db
       .prepare(
         `INSERT INTO tasks
-           (id, project_slug, title, details, due_at, timezone, owner, priority, status, waiting_on, waiting_since, snoozed_until, recurrence_note, source, updated_by, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+           (id, project_slug, title, details, due_at, timezone, owner, priority, status, waiting_on, waiting_since, snoozed_until, recurrence_note, source, updated_by, created_at, updated_at, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT(id) DO UPDATE SET
            project_slug=excluded.project_slug, title=excluded.title, details=excluded.details,
            due_at=excluded.due_at, timezone=excluded.timezone, owner=excluded.owner, priority=excluded.priority,
            status=excluded.status, waiting_on=excluded.waiting_on, waiting_since=excluded.waiting_since,
            snoozed_until=excluded.snoozed_until, recurrence_note=excluded.recurrence_note, source=excluded.source,
-           updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+           updated_by=excluded.updated_by, updated_at=excluded.updated_at, parent_id=excluded.parent_id`,
       )
       .bind(
         nextRow.id,
@@ -2013,6 +2028,7 @@ export function createHqService(
         nextRow.updated_by,
         nextRow.created_at,
         nextRow.updated_at,
+        nextRow.parent_id,
       );
 
     const { auditId, stmt: auditStmt } = makeAuditStmt({
@@ -4082,20 +4098,21 @@ export function createHqService(
             stmt: db
               .prepare(
                 `INSERT INTO tasks
-                   (id, project_slug, title, details, due_at, timezone, owner, priority, status, waiting_on, waiting_since, snoozed_until, recurrence_note, source, updated_by, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                   (id, project_slug, title, details, due_at, timezone, owner, priority, status, waiting_on, waiting_since, snoozed_until, recurrence_note, source, updated_by, created_at, updated_at, parent_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                  ON CONFLICT(id) DO UPDATE SET
                    project_slug=excluded.project_slug, title=excluded.title, details=excluded.details,
                    due_at=excluded.due_at, timezone=excluded.timezone, owner=excluded.owner, priority=excluded.priority,
                    status=excluded.status, waiting_on=excluded.waiting_on, waiting_since=excluded.waiting_since,
                    snoozed_until=excluded.snoozed_until, recurrence_note=excluded.recurrence_note, source=excluded.source,
-                   updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+                   updated_by=excluded.updated_by, updated_at=excluded.updated_at, parent_id=excluded.parent_id`,
               )
               .bind(
                 before.id, before.project_slug, before.title, before.details, before.due_at,
                 before.timezone, before.owner, before.priority, before.status,
                 before.waiting_on ?? "", before.waiting_since ?? null, before.snoozed_until ?? null,
                 before.recurrence_note, before.source, before.updated_by, before.created_at, before.updated_at,
+                before.parent_id ?? null,
               ),
           };
         }

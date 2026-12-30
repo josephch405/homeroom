@@ -409,7 +409,7 @@ export function buildOpenApiSpec(base, opts = {}) {
           operationId: "listTasks",
           summary: "List tasks and deadlines",
           parameters: [
-            { name: "status", in: "query", schema: { type: "string", enum: ["open", "waiting", "done", "cancelled", "active", "all"] } },
+            { name: "status", in: "query", schema: { type: "string", enum: ["backlog", "open", "waiting", "done", "cancelled", "active", "all"] } },
             { name: "project", in: "query", schema: { type: "string" } },
             { name: "owner", in: "query", schema: { type: "string" } },
             { name: "waiting_on", in: "query", schema: { type: "string" } },
@@ -436,7 +436,8 @@ export function buildOpenApiSpec(base, opts = {}) {
                     timezone: { type: "string" },
                     owner: { type: "string" },
                     priority: { type: "string", enum: ["low", "normal", "high"] },
-                    status: { type: "string", enum: ["open", "waiting", "done", "cancelled"] },
+                    status: { type: "string", enum: ["backlog", "open", "waiting", "done", "cancelled"] },
+                    parent_id: { type: "string", description: "Task this is a subtask of (one level only)" },
                     recurrence_note: { type: "string" },
                   },
                 },
