@@ -4,6 +4,14 @@ Every release is a git tag with an entry here. Entries say what you need to do w
 
 Released migrations are never renamed or edited, because D1 tracks them by file name.
 
+## v0.12.0 (unreleased)
+
+**The artifact catalog lives in D1.** Each publish updates one row, so publishing two different artifacts at once keeps both entries. HTML and JSON stay at the same KV keys. A publish saves two KV writes. HTTP endpoints, MCP tools and artifact URLs are unchanged. Portal callers of `publishArtifact` need both the standard `DB` and `HQ_KV` bindings, including in test fixtures.
+
+**Upgrading** requires migration `0014_artifact_catalog.sql` before the new Worker starts. It adds an empty table. Existing artifacts stay readable from KV and move into the catalog on their next publish. Keep the old index and metadata keys. The dashboard still reads them for older entries. Native portals can still read their own snapshot keys.
+
+**Rollback** is simplest before the first publish. Older Workers only see the old catalog. After publishing, prefer fixing forward. To roll back, pause publishers and restore the affected KV metadata and index from `artifact_catalog` before routing traffic to the old Worker. Keep the D1 table. KV payloads and D1 cannot commit together. Retry a failed publish with the same payload.
+
 ## v0.11.0 (unreleased)
 
 **[Connections](docs/connections.md)** let a scheduled container or a long-running host serve several Electives. The owner grants each permission in the dashboard. Trusted Electives can also share declared summaries with a specific installation when the owner allows it.
