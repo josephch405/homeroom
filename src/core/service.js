@@ -584,21 +584,15 @@ export function createHqService(
     return { auditId, stmt };
   }
 
-  async function recordAudit({ actor, via, action, entity_type, entity_id, before = null, after = null, reason = "" }) {
-    const ts = now();
-    const { auditId, stmt } = makeAuditStmt({
-      actor,
-      via,
-      action,
-      entity_type,
-      entity_id,
-      before,
-      after,
-      reason,
-      created_at: ts,
-    });
-    await stmt.run();
+  async function commitWithAudit(write, entry) {
+    const { auditId, stmt } = makeAuditStmt({ ...entry, created_at: now() });
+    if (write) await db.batch([write, stmt]);
+    else await stmt.run();
     return auditId;
+  }
+
+  function recordAudit(entry) {
+    return commitWithAudit(null, entry);
   }
 
   async function ensureProjectExists(slug) {
@@ -4663,6 +4657,7 @@ export function createHqService(
     updatePinnedShortcut,
     listAudit,
     recordAudit,
+    commitWithAudit,
     revertAudit,
     listOAuthPolicies,
     upsertOAuthPolicy,

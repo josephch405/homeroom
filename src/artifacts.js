@@ -1,4 +1,4 @@
-// General guarded Artifact Store backed by HQ_KV.
+// Artifact Store with a D1 catalog and KV payloads.
 //
 // Design:
 // - Agents with dedicated `artifacts:publish` scope publish self-contained static HTML
@@ -6,7 +6,7 @@
 // - An enabled portal can own a "native" slug (see src/portals/registry.js): its artifact then maps
 //   onto the portal's own KV keys, URLs and validators instead of the generic artifact:<slug>:* keys.
 // - Every write runs through guard.js (blocks raw secrets and private-folder paths), validates
-//   HTML/JSON structure and size bounds, updates `artifact:_index`, and logs metadata
+//   HTML/JSON structure and size bounds, updates one catalog row, and logs metadata
 //   (never raw HTML blobs) into D1 audit_log when available.
 
 import { resolveHqConfig } from "./config.js";
@@ -27,7 +27,7 @@ export const MAX_ARTIFACT_REQUEST_BYTES = 1300 * 1024; // ~1.27 MiB JSON envelop
 
 const ARTIFACT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const RESERVED_SLUGS = new Set(["index"]);
-const INDEX_KEY = "artifact:_index";
+const LEGACY_INDEX_KEY = "artifact:_index";
 const utf8 = new TextEncoder();
 
 function byteLength(str) {
@@ -136,33 +136,39 @@ function parseJsonObject(raw) {
   }
 }
 
-async function readIndexMap(kv) {
-  const parsed = parseJsonObject(await kv.get(INDEX_KEY));
-  return parsed ?? {};
+function requireCatalog(env) {
+  if (!env?.DB) throw new HqValidationError("storage_unconfigured", "Artifact catalog (DB) is not configured", 503);
+  return env.DB;
+}
+
+// During upgrades, each slug moves to D1 on its next publish. Never write
+// through to the old KV index or let a stale copy replace an existing row.
+async function readStoredMeta(env, slug) {
+  const row = await requireCatalog(env).prepare("SELECT meta_json FROM artifact_catalog WHERE slug = ?1").bind(slug).first();
+  if (row) return JSON.parse(row.meta_json);
+  return parseJsonObject(await env.HQ_KV.get(artifactMetaKey(slug)));
 }
 
 export async function listArtifacts(env) {
   const kv = requireKv(env);
-  const indexMap = await readIndexMap(kv);
-  const items = Object.values(indexMap).filter((item) => item && typeof item === "object" && typeof item.slug === "string");
+  const [legacyIndex, { results }] = await Promise.all([
+    kv.get(LEGACY_INDEX_KEY),
+    requireCatalog(env).prepare("SELECT slug, meta_json FROM artifact_catalog").all(),
+  ]);
+  const catalog = new Map();
+  for (const item of Object.values(parseJsonObject(legacyIndex) ?? {})) {
+    if (typeof item?.slug === "string") catalog.set(item.slug, item);
+  }
+  for (const row of results) catalog.set(row.slug, JSON.parse(row.meta_json));
 
   // Portal snapshots written straight to KV (or updated directly in KV) stay in sync with the artifact list.
   for (const native of portalArtifacts(env)) {
-    if (indexMap[native.slug]) {
-      if (typeof native.reconcileMeta === "function") {
-        const idx = items.findIndex((item) => item.slug === native.slug);
-        if (idx >= 0) {
-          const reconciled = await native.reconcileMeta(items[idx], kv);
-          if (reconciled) items[idx] = reconciled;
-        }
-      }
-      continue;
-    }
-    if (typeof native.legacyMeta !== "function") continue;
-    const legacy = await native.legacyMeta(kv);
-    if (legacy) items.push(legacy);
+    const meta = catalog.get(native.slug);
+    const updated = meta ? await native.reconcileMeta?.(meta, kv) : await native.legacyMeta?.(kv);
+    if (updated) catalog.set(native.slug, updated);
   }
 
+  const items = [...catalog.values()];
   items.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")) || a.slug.localeCompare(b.slug));
   return items;
 }
@@ -170,7 +176,7 @@ export async function listArtifacts(env) {
 export async function getArtifactMeta(env, rawSlug) {
   const slug = cleanArtifactSlug(rawSlug);
   const kv = requireKv(env);
-  const meta = parseJsonObject(await kv.get(artifactMetaKey(slug)));
+  const meta = await readStoredMeta(env, slug);
   const native = portalArtifact(env, slug);
   if (meta) {
     if (typeof native?.reconcileMeta === "function") {
@@ -253,7 +259,7 @@ export async function publishArtifact(env, rawSlug, input, { actor, via = "rest"
     guardPolicyFromConfig(resolveHqConfig(env)),
   );
 
-  const existing = parseJsonObject(await kv.get(artifactMetaKey(slug)));
+  const existing = await readStoredMeta(env, slug);
   const title = cleanString(
     input.title ?? existing?.title ?? native?.title ?? defaultTitle(slug),
     120,
@@ -323,28 +329,33 @@ export async function publishArtifact(env, rawSlug, input, { actor, via = "rest"
     updated_at: ts,
   };
 
-  // Write payload keys first, then metadata + index so index never points to missing content.
+  // Publish the catalog row only after all supplied payloads have been stored.
   const writes = [];
   if (input.html !== undefined) writes.push(kv.put(artifactHtmlKey(slug, native), input.html));
   if (serializedData !== null) writes.push(kv.put(artifactDataKey(slug, native), serializedData));
   await Promise.all(writes);
 
-  const indexMap = await readIndexMap(kv);
-  indexMap[slug] = nextMeta;
-  await Promise.all([kv.put(artifactMetaKey(slug), JSON.stringify(nextMeta)), kv.put(INDEX_KEY, JSON.stringify(indexMap))]);
-
-  let auditId = null;
-  if (auditSvc && typeof auditSvc.recordAudit === "function") {
-    auditId = await auditSvc.recordAudit({
-      actor: cleanBy,
-      via,
-      action: existing ? "update" : "create",
-      entity_type: "artifact",
-      entity_id: slug,
-      before: existing ?? null,
-      after: nextMeta,
-      reason: reason || `Published artifact ${slug}`,
-    });
+  const upsert = env.DB.prepare(
+    `INSERT INTO artifact_catalog (slug, meta_json) VALUES (?1, ?2)
+     ON CONFLICT(slug) DO UPDATE SET meta_json = excluded.meta_json`,
+  ).bind(slug, JSON.stringify(nextMeta));
+  const entry = {
+    actor: cleanBy,
+    via,
+    action: existing ? "update" : "create",
+    entity_type: "artifact",
+    entity_id: slug,
+    before: existing ?? null,
+    after: nextMeta,
+    reason: reason || `Published artifact ${slug}`,
+  };
+  let auditId;
+  if (auditSvc?.commitWithAudit) {
+    auditId = await auditSvc.commitWithAudit(upsert, entry);
+  } else {
+    // A portal can call publishArtifact directly without the core audit service.
+    await upsert.run();
+    auditId = (await auditSvc?.recordAudit?.(entry)) ?? null;
   }
 
   return { artifact: nextMeta, audit_id: auditId };
